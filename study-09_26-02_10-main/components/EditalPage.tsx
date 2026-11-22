@@ -1,9 +1,11 @@
 import * as React from 'react';
+import { Search, X } from 'lucide-react';
 import { StudyPlan, Discipline, Topic, HistoryLog, Revision, TopicIncidence } from '../types';
 import { PlusCircleIcon, CheckIcon, XMarkIcon, PencilIcon, PercentIcon, LinkIcon, EditIcon, ChevronDownIcon, FilterIcon } from '../constants';
 import ProgressBar from './ProgressBar';
 import { formatDateToDisplay, parseDate } from '../src/utils/dateUtils';
 import { sortTopics, computeHierarchicalNumbers, stripTopicPrefix, detectSubtopicFromLine } from '../src/utils/topicUtils';
+import { matchEditalText, TextRange } from '../src/utils/editalSearchUtils';
 import PlanFilter from './PlanFilter';
 import RevisionSummaryPanel from './RevisionSummaryPanel';
 import IncidenceSelector, { INCIDENCE_CONFIG, INCIDENCE_LEVELS } from './IncidenceSelector';
@@ -20,6 +22,7 @@ type AggregatedTopic = Topic & {
     lastStudied: string | null;
     revisionStatus: RevisionStatus;
     weight?: number;
+    searchRanges?: TextRange[];
 }
 
 type AggregatedDiscipline = {
@@ -36,6 +39,39 @@ type AggregatedDiscipline = {
     accuracy: number;
     originalDisciplines: { planId: string, disciplineId: string }[];
     revisionStatus: RevisionStatus;
+    disciplineMatchRanges?: TextRange[];
+};
+
+const HighlightedText: React.FC<{ text: string; ranges?: TextRange[] }> = ({ text, ranges }) => {
+    if (!ranges || ranges.length === 0) {
+        return <>{text}</>;
+    }
+
+    const parts: React.ReactNode[] = [];
+    let cursor = 0;
+
+    ranges.forEach((range, idx) => {
+        if (range.start > cursor) {
+            parts.push(
+                <React.Fragment key={`plain-${idx}`}>{text.slice(cursor, range.start)}</React.Fragment>
+            );
+        }
+        parts.push(
+            <mark
+                key={`mark-${idx}`}
+                className="bg-amber-400/30 text-amber-200 rounded px-0.5 font-semibold"
+            >
+                {text.slice(range.start, range.end)}
+            </mark>
+        );
+        cursor = range.end;
+    });
+
+    if (cursor < text.length) {
+        parts.push(<React.Fragment key="plain-end">{text.slice(cursor)}</React.Fragment>);
+    }
+
+    return <>{parts}</>;
 };
 
 const getAccuracyColor = (accuracy: number) => {
@@ -153,7 +189,7 @@ const TopicsTable: React.FC<{
                                                 {displayNum}
                                             </span>
                                         )}
-                                        {cleanTitle}
+                                        <HighlightedText text={cleanTitle} ranges={topic.searchRanges} />
                                     </span>
                                     <RevisionIndicator status={topic.revisionStatus} />
                                 </div>
@@ -217,7 +253,8 @@ const DisciplineRow: React.FC<{
     sortOrder: 'asc' | 'desc' | 'original';
     onToggleSort: () => void;
     targetDisciplineId?: string | null;
-}> = ({ discipline, onUpdateTopic, onAddLog, plans, sortOrder, onToggleSort, targetDisciplineId }) => {
+    searchActive?: boolean;
+}> = ({ discipline, onUpdateTopic, onAddLog, plans, sortOrder, onToggleSort, targetDisciplineId, searchActive = false }) => {
     const rowRef = React.useRef<HTMLDivElement>(null);
     const isTarget = React.useMemo(() => {
         if (!targetDisciplineId || typeof targetDisciplineId !== 'string') return false;
@@ -229,7 +266,17 @@ const DisciplineRow: React.FC<{
         const matchesName = discipline.name && discipline.name.toLowerCase().trim() === normTarget;
         return matchesOriginalId || matchesName;
     }, [targetDisciplineId, discipline]);
-    const [isExpanded, setIsExpanded] = React.useState(false);
+    const [isExpanded, setIsExpanded] = React.useState(() => Boolean(searchActive));
+    const prevSearchActiveRef = React.useRef(Boolean(searchActive));
+
+    React.useEffect(() => {
+        if (searchActive) {
+            setIsExpanded(true);
+        } else if (prevSearchActiveRef.current && !searchActive) {
+            setIsExpanded(Boolean(isTarget));
+        }
+        prevSearchActiveRef.current = Boolean(searchActive);
+    }, [searchActive, isTarget]);
 
     React.useEffect(() => {
         if (isTarget) {
@@ -261,7 +308,7 @@ const DisciplineRow: React.FC<{
                 <div className="font-bold text-white flex-grow flex items-center gap-3">
                     <div className="flex flex-col">
                         <div className="flex items-center gap-2">
-                            {discipline.name}
+                            <HighlightedText text={discipline.name} ranges={discipline.disciplineMatchRanges} />
                             <RevisionIndicator status={discipline.revisionStatus} />
                         </div>
                         <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">Peso: {Number.isInteger(discipline.weight) ? discipline.weight.toFixed(1) : discipline.weight}</span>
@@ -345,6 +392,7 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
     const [weightFilter, setWeightFilter] = React.useState<number | 'Todas'>('Todas');
     const [disciplineSortOrder, setDisciplineSortOrder] = React.useState<'name' | 'weightDesc'>('name');
     const [sortOrder, setSortOrder] = React.useState<'asc' | 'desc' | 'original'>('original');
+    const [searchQuery, setSearchQuery] = React.useState('');
 
     const handleToggleSort = () => {
         setSortOrder(prev => {
@@ -661,6 +709,53 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
         };
     }, [plansToAggregate, incidenceFilter, weightFilter, disciplineSortOrder]);
 
+    const isSearchActive = searchQuery.trim().length > 0;
+
+    const displayedDisciplines = React.useMemo(() => {
+        const trimmed = searchQuery.trim();
+        if (!trimmed) return aggregatedData.disciplines;
+
+        return aggregatedData.disciplines
+            .map((disc): AggregatedDiscipline | null => {
+                const discMatch = matchEditalText(disc.name, trimmed);
+                const matchedTopics: AggregatedTopic[] = [];
+
+                disc.topics.forEach((topic) => {
+                    const cleanTitle = topic.cleanName ?? (stripTopicPrefix(topic.name) || topic.name.trim());
+                    const titleMatch = matchEditalText(cleanTitle, trimmed);
+                    if (titleMatch.matched) {
+                        matchedTopics.push({
+                            ...topic,
+                            searchRanges: titleMatch.ranges,
+                        });
+                    } else if (topic.displayNumber) {
+                        const numMatch = matchEditalText(topic.displayNumber, trimmed);
+                        if (numMatch.matched) {
+                            matchedTopics.push(topic);
+                        }
+                    }
+                });
+
+                if (matchedTopics.length > 0) {
+                    return {
+                        ...disc,
+                        topics: matchedTopics,
+                        disciplineMatchRanges: discMatch.matched ? discMatch.ranges : undefined,
+                    };
+                }
+
+                if (discMatch.matched) {
+                    return {
+                        ...disc,
+                        disciplineMatchRanges: discMatch.ranges,
+                    };
+                }
+
+                return null;
+            })
+            .filter((d): d is AggregatedDiscipline => d !== null);
+    }, [aggregatedData.disciplines, searchQuery]);
+
 
     return (
         <>
@@ -694,7 +789,7 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                     masteredCount={aggregatedData.masteredCount}
                 />
 
-                {/* Weight Filter & Discipline Sort */}
+                {/* Weight Filter, Discipline Sort & Smart Search */}
                 <div className="flex flex-col md:flex-row gap-4 items-end">
                     <div className="w-full md:w-64">
                         <label className="block text-xs font-bold text-emerald-400 uppercase tracking-wide mb-2">Filtrar por Peso</label>
@@ -728,6 +823,31 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                             <ChevronDownIcon className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 pointer-events-none" />
                         </div>
                     </div>
+                    <div className="w-full md:flex-1">
+                        <label className="block text-xs font-bold text-emerald-400 uppercase tracking-wide mb-2">Pesquisar no Edital</label>
+                        <div className="relative">
+                            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+                            <input
+                                type="text"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Buscar assunto, lei ou sigla (ex: lgpd, drogas, 8.112)..."
+                                aria-label="Buscar assunto, lei ou sigla"
+                                className="w-full bg-gray-800 border border-gray-700 text-gray-200 placeholder-gray-500 rounded-lg pl-10 pr-9 py-2.5 text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition-colors"
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchQuery('')}
+                                    title="Limpar busca"
+                                    aria-label="Limpar busca"
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-white rounded-full hover:bg-gray-700/70 transition-colors cursor-pointer"
+                                >
+                                    <X className="w-4 h-4" />
+                                </button>
+                            )}
+                        </div>
+                    </div>
                 </div>
 
                 {/* Incidence Summary & Filter */}
@@ -753,7 +873,7 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                 </div>
 
                 <div className="space-y-4">
-                    {aggregatedData.disciplines.map(discipline => (
+                    {displayedDisciplines.map(discipline => (
                         <DisciplineRow 
                             key={discipline.name} 
                             discipline={discipline} 
@@ -763,11 +883,16 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                             sortOrder={sortOrder}
                             onToggleSort={handleToggleSort}
                             targetDisciplineId={activeTargetDiscipline}
+                            searchActive={isSearchActive}
                         />
                     ))}
-                    {aggregatedData.disciplines.length === 0 && (
+                    {displayedDisciplines.length === 0 && (
                         <div className="bg-gray-800 rounded-lg p-12 text-center">
-                            <p className="text-gray-400">Nenhuma disciplina ou tópico encontrado com os filtros selecionados.</p>
+                            <p className="text-gray-400">
+                                {isSearchActive
+                                    ? `Nenhuma disciplina, tópico ou subtópico encontrado para "${searchQuery.trim()}".`
+                                    : 'Nenhuma disciplina ou tópico encontrado com os filtros selecionados.'}
+                            </p>
                         </div>
                     )}
                 </div>
