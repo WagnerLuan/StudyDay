@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Search, X } from 'lucide-react';
+import { Search, X, ChevronRight, ChevronDown } from 'lucide-react';
 import { StudyPlan, Discipline, Topic, HistoryLog, Revision, TopicIncidence } from '../types';
 import { PlusCircleIcon, CheckIcon, XMarkIcon, PencilIcon, PercentIcon, LinkIcon, EditIcon, ChevronDownIcon, FilterIcon } from '../constants';
 import ProgressBar from './ProgressBar';
@@ -92,6 +92,15 @@ const RevisionIndicator: React.FC<{ status: RevisionStatus }> = ({ status }) => 
     );
 };
 
+const TOPICS_GRID_COLS =
+    'grid grid-cols-[minmax(280px,1fr)_120px_58px_58px_58px_64px_110px_84px_56px] items-center gap-2';
+
+interface TopicHierarchyGroup {
+    parent: AggregatedTopic;
+    subtopics: AggregatedTopic[];
+    isStandaloneSubtopic?: boolean;
+}
+
 const TopicsTable: React.FC<{
     topics: AggregatedTopic[];
     onUpdateTopic: (planId: string, disciplineId: string, topicId: string, updates: Partial<Topic>, silent?: boolean) => void;
@@ -99,10 +108,13 @@ const TopicsTable: React.FC<{
     plans: StudyPlan[];
     sortOrder: 'asc' | 'desc' | 'original';
     onToggleSort: () => void;
-}> = ({ topics, onUpdateTopic, onAddLog, plans, sortOrder, onToggleSort }) => {
+    searchActive?: boolean;
+}> = ({ topics, onUpdateTopic, onAddLog, plans, sortOrder, onToggleSort, searchActive = false }) => {
     
     const [editingTopicIdForLink, setEditingTopicIdForLink] = React.useState<string | null>(null);
     const [linkInput, setLinkInput] = React.useState('');
+    const [expandedParentIds, setExpandedParentIds] = React.useState<Set<string>>(new Set());
+    const prevSearchActiveRef = React.useRef(Boolean(searchActive));
 
     const handleAddOrEditLinkClick = (topic: AggregatedTopic) => {
         setEditingTopicIdForLink(topic.id);
@@ -141,6 +153,18 @@ const TopicsTable: React.FC<{
         onUpdateTopic(topic.originalPlanId, topic.originalDisciplineId, topic.id, { incidence: newIncidence }, true);
     };
 
+    const toggleParentExpand = (parentId: string) => {
+        setExpandedParentIds(prev => {
+            const next = new Set(prev);
+            if (next.has(parentId)) {
+                next.delete(parentId);
+            } else {
+                next.add(parentId);
+            }
+            return next;
+        });
+    };
+
     const sortedTopics = React.useMemo(() => {
         if (sortOrder === 'original') return topics;
         return [...topics].sort((a, b) => {
@@ -150,96 +174,321 @@ const TopicsTable: React.FC<{
         });
     }, [topics, sortOrder]);
 
-    return (
-        <div className="bg-gray-900/50 p-4">
-            <table className="w-full text-left text-sm">
-                <thead>
-                    <tr className="border-b border-gray-700 text-gray-400 uppercase text-xs align-middle">
-                        <th className="py-2 pr-2 w-2/5">Tópico</th>
-                        <th className="py-2 px-2 text-center cursor-pointer hover:text-white transition-colors" onClick={onToggleSort}>
-                            Incidência {sortOrder === 'desc' ? '↓' : sortOrder === 'asc' ? '↑' : ''}
-                        </th>
-                        <th className="py-2 px-2 text-center"><CheckIcon className="w-5 h-5 text-green-400 mx-auto" /></th>
-                        <th className="py-2 px-2 text-center"><XMarkIcon className="w-5 h-5 text-red-400 mx-auto" /></th>
-                        <th className="py-2 px-2 text-center"><PencilIcon className="w-5 h-5 text-blue-400 mx-auto" /></th>
-                        <th className="py-2 px-2 text-center"><PercentIcon className="w-5 h-5 text-white mx-auto" /></th>
-                        <th className="py-2 px-2 text-center">Último Estudo</th>
-                        <th className="py-2 px-2 text-center">Questões</th>
-                        <th className="py-2 pl-2 text-right">Ações</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {sortedTopics.map(topic => {
-                        const isSub = Boolean(topic.isSubtopic || topic.name.startsWith('  '));
-                        const displayNum = topic.displayNumber || '';
-                        const cleanTitle = topic.cleanName ?? (stripTopicPrefix(topic.name) || topic.name.trim());
-                        return (
-                        <tr key={topic.id} className={`border-b border-gray-700 last:border-b-0 ${topic.status === 'Concluído' ? 'bg-emerald-900/30' : ''}`}>
-                            <td className="py-3 pr-2 flex items-center gap-3 whitespace-normal break-words" style={{ paddingLeft: isSub ? '2rem' : '0' }}>
-                                <input
-                                    type="checkbox"
-                                    checked={topic.status === 'Concluído'}
-                                    onChange={() => handleCheckboxChange(topic)}
-                                    className="form-checkbox h-4 w-4 bg-gray-700 border-gray-600 rounded text-emerald-500 focus:ring-emerald-500 cursor-pointer flex-shrink-0"
-                                />
-                                <div className="flex items-center gap-2">
-                                    <span className={topic.status === 'Concluído' ? 'text-gray-400 line-through' : 'text-gray-200'}>
-                                        {displayNum && (
-                                            <span className={`font-bold mr-1.5 ${topic.status === 'Concluído' ? 'text-gray-500' : 'text-emerald-400'}`}>
-                                                {displayNum}
-                                            </span>
-                                        )}
-                                        <HighlightedText text={cleanTitle} ranges={topic.searchRanges} />
-                                    </span>
-                                    <RevisionIndicator status={topic.revisionStatus} />
-                                </div>
-                            </td>
-                            <td className="py-3 px-2 text-center">
-                                <IncidenceSelector 
-                                    value={topic.incidence} 
-                                    onSelect={(val) => handleUpdateIncidence(topic, val)} 
-                                />
-                            </td>
-                            <td className="py-3 px-2 text-center text-green-400 font-semibold">{topic.correct}</td>
-                            <td className="py-3 px-2 text-center text-red-400 font-semibold">{topic.incorrect}</td>
-                            <td className="py-3 px-2 text-center text-blue-400 font-semibold">{topic.total}</td>
-                            <td className={`py-3 px-2 text-center font-bold ${getAccuracyColor(topic.accuracy)}`}>{topic.accuracy}%</td>
-                            <td className="py-3 px-2 text-center text-gray-400">{topic.lastStudied || '-'}</td>
-                             <td className="py-3 px-2 text-center">
-                                {editingTopicIdForLink === topic.id ? (
-                                    <div className="flex items-center gap-1">
-                                        <input 
-                                            type="url"
-                                            value={linkInput}
-                                            onChange={(e) => setLinkInput(e.target.value)}
-                                            className="bg-gray-700 border border-gray-600 text-gray-300 rounded-md px-2 py-1 text-xs w-full"
-                                            autoFocus
-                                        />
-                                        <button onClick={handleSaveLink} className="text-green-400 text-xs font-bold">OK</button>
-                                    </div>
+    const groupedTopics = React.useMemo<TopicHierarchyGroup[]>(() => {
+        if (sortOrder !== 'original') {
+            return sortedTopics.map(topic => ({
+                parent: topic,
+                subtopics: [],
+                isStandaloneSubtopic: Boolean(topic.isSubtopic || topic.name.startsWith('  ')),
+            }));
+        }
+
+        const groups: TopicHierarchyGroup[] = [];
+        sortedTopics.forEach(topic => {
+            const isSub = Boolean(topic.isSubtopic || topic.name.startsWith('  '));
+            if (!isSub) {
+                groups.push({ parent: topic, subtopics: [] });
+            } else if (groups.length > 0 && !groups[groups.length - 1].isStandaloneSubtopic) {
+                groups[groups.length - 1].subtopics.push(topic);
+            } else {
+                groups.push({ parent: topic, subtopics: [], isStandaloneSubtopic: true });
+            }
+        });
+        return groups;
+    }, [sortedTopics, sortOrder]);
+
+    React.useEffect(() => {
+        if (searchActive) {
+            const parentsWithSubs = groupedTopics
+                .filter(g => g.subtopics.length > 0)
+                .map(g => g.parent.id);
+            setExpandedParentIds(new Set(parentsWithSubs));
+        } else if (prevSearchActiveRef.current && !searchActive) {
+            setExpandedParentIds(new Set());
+        }
+        prevSearchActiveRef.current = Boolean(searchActive);
+    }, [searchActive, groupedTopics]);
+
+    const renderColumnsForItem = (
+        item: AggregatedTopic,
+        options: {
+            isSubCard?: boolean;
+            hasChildren?: boolean;
+            isParentExpanded?: boolean;
+            completedSubs?: number;
+            totalSubs?: number;
+        }
+    ) => {
+        const {
+            isSubCard = false,
+            hasChildren = false,
+            isParentExpanded = false,
+            completedSubs = 0,
+            totalSubs = 0,
+        } = options;
+
+        const displayNum = item.displayNumber || '';
+        const cleanTitle = item.cleanName ?? (stripTopicPrefix(item.name) || item.name.trim());
+        const subProgressPct = totalSubs > 0 ? Math.round((completedSubs / totalSubs) * 100) : 0;
+
+        return (
+            <>
+                {/* Coluna 1: Tópico / Subtópico */}
+                <div className="flex items-start gap-2.5 min-w-0 pr-2">
+                    {!isSubCard && (
+                        hasChildren ? (
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleParentExpand(item.id);
+                                }}
+                                aria-expanded={isParentExpanded}
+                                aria-label={
+                                    isParentExpanded
+                                        ? `Recolher subtópicos de ${cleanTitle}`
+                                        : `Expandir subtópicos de ${cleanTitle}`
+                                }
+                                className="mt-0.5 w-6 h-6 rounded-full bg-slate-700/80 hover:bg-emerald-500/20 border border-slate-600 hover:border-emerald-500/50 flex items-center justify-center text-gray-300 hover:text-emerald-400 transition-colors flex-shrink-0 cursor-pointer"
+                            >
+                                {isParentExpanded ? (
+                                    <ChevronDown className="w-3.5 h-3.5" />
                                 ) : (
-                                    <div className="flex items-center justify-center gap-2">
-                                        {topic.questionLink ? (
-                                            <>
-                                                <a href={topic.questionLink} target="_blank" rel="noopener noreferrer" className="text-emerald-400"><LinkIcon className="w-5 h-5" /></a>
-                                                <button onClick={() => handleAddOrEditLinkClick(topic)} className="text-gray-400"><EditIcon className="w-4 h-4" /></button>
-                                            </>
-                                        ) : (
-                                            <button onClick={() => handleAddOrEditLinkClick(topic)} className="bg-emerald-600 text-white p-1.5 rounded-full"><PlusCircleIcon className="w-5 h-5" /></button>
-                                        )}
-                                    </div>
+                                    <ChevronRight className="w-3.5 h-3.5" />
                                 )}
-                            </td>
-                            <td className="py-3 pl-2 text-right">
-                                <button className="bg-emerald-600 text-white p-1.5 rounded-full" onClick={() => handleAddLogClick(topic)}>
+                            </button>
+                        ) : (
+                            <span className="w-6 h-6 flex-shrink-0" aria-hidden="true" />
+                        )
+                    )}
+
+                    <input
+                        type="checkbox"
+                        checked={item.status === 'Concluído'}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => handleCheckboxChange(item)}
+                        className="mt-1 form-checkbox h-4 w-4 bg-gray-700 border-gray-600 rounded text-emerald-500 focus:ring-emerald-500 cursor-pointer flex-shrink-0"
+                    />
+
+                    <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                                className={`break-words leading-snug ${
+                                    item.status === 'Concluído'
+                                        ? 'text-gray-400 line-through'
+                                        : isSubCard
+                                        ? 'text-slate-200'
+                                        : 'text-gray-100 font-medium'
+                                }`}
+                            >
+                                {displayNum && (
+                                    <span
+                                        className={`font-bold mr-1.5 ${
+                                            item.status === 'Concluído' ? 'text-gray-500' : 'text-emerald-400'
+                                        }`}
+                                    >
+                                        {displayNum}
+                                    </span>
+                                )}
+                                <HighlightedText text={cleanTitle} ranges={item.searchRanges} />
+                            </span>
+                            <RevisionIndicator status={item.revisionStatus} />
+                        </div>
+
+                        {hasChildren && totalSubs > 0 && (
+                            <span className="block text-[11px] font-medium text-slate-400 mt-1">
+                                {completedSubs}/{totalSubs} subtópicos concluídos • {subProgressPct}%
+                            </span>
+                        )}
+                    </div>
+                </div>
+
+                {/* Coluna 2: Incidência */}
+                <div className="flex justify-center" onClick={(e) => e.stopPropagation()}>
+                    <IncidenceSelector
+                        value={item.incidence}
+                        onSelect={(val) => handleUpdateIncidence(item, val)}
+                    />
+                </div>
+
+                {/* Coluna 3: Acertos */}
+                <div className="text-center text-green-400 font-semibold">{item.correct}</div>
+
+                {/* Coluna 4: Erros */}
+                <div className="text-center text-red-400 font-semibold">{item.incorrect}</div>
+
+                {/* Coluna 5: Total de Questões */}
+                <div className="text-center text-blue-400 font-semibold">{item.total}</div>
+
+                {/* Coluna 6: Percentual % */}
+                <div className={`text-center font-bold ${getAccuracyColor(item.accuracy)}`}>
+                    {item.accuracy}%
+                </div>
+
+                {/* Coluna 7: Último Estudo */}
+                <div className="text-center text-gray-400 text-xs sm:text-sm">
+                    {item.lastStudied || '-'}
+                </div>
+
+                {/* Coluna 8: Questões (Link) */}
+                <div className="flex justify-center" onClick={(e) => e.stopPropagation()}>
+                    {editingTopicIdForLink === item.id ? (
+                        <div className="flex items-center gap-1 w-full">
+                            <input
+                                type="url"
+                                value={linkInput}
+                                onChange={(e) => setLinkInput(e.target.value)}
+                                className="bg-gray-700 border border-gray-600 text-gray-300 rounded-md px-1.5 py-1 text-xs w-full min-w-0"
+                                autoFocus
+                            />
+                            <button onClick={handleSaveLink} className="text-green-400 text-xs font-bold flex-shrink-0">
+                                OK
+                            </button>
+                        </div>
+                    ) : (
+                        <div className="flex items-center justify-center gap-2">
+                            {item.questionLink ? (
+                                <>
+                                    <a
+                                        href={item.questionLink}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-emerald-400 hover:text-emerald-300 transition-colors"
+                                        title="Abrir caderno de questões"
+                                    >
+                                        <LinkIcon className="w-5 h-5" />
+                                    </a>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleAddOrEditLinkClick(item)}
+                                        className="text-gray-400 hover:text-white transition-colors"
+                                        title="Editar link de questões"
+                                    >
+                                        <EditIcon className="w-4 h-4" />
+                                    </button>
+                                </>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={() => handleAddOrEditLinkClick(item)}
+                                    className="bg-emerald-600 hover:bg-emerald-500 text-white p-1.5 rounded-full transition-colors"
+                                    title="Adicionar link de questões"
+                                >
                                     <PlusCircleIcon className="w-5 h-5" />
                                 </button>
-                            </td>
-                        </tr>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {/* Coluna 9: Ações */}
+                <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+                    <button
+                        type="button"
+                        className="bg-emerald-600 hover:bg-emerald-500 text-white p-1.5 rounded-full transition-colors"
+                        onClick={() => handleAddLogClick(item)}
+                        title="Registrar estudo"
+                    >
+                        <PlusCircleIcon className="w-5 h-5" />
+                    </button>
+                </div>
+            </>
+        );
+    };
+
+    return (
+        <div className="bg-gray-900/50 p-4 overflow-x-auto">
+            <div className="min-w-[920px]">
+                {/* Cabeçalho alinhado com os cards */}
+                <div className={`border border-transparent border-b-gray-700 px-4 py-2 mb-3 text-gray-400 uppercase text-xs font-bold ${TOPICS_GRID_COLS}`}>
+                    <div className="pr-2">Tópico</div>
+                    <div
+                        className="text-center cursor-pointer hover:text-white transition-colors select-none"
+                        onClick={onToggleSort}
+                    >
+                        Incidência {sortOrder === 'desc' ? '↓' : sortOrder === 'asc' ? '↑' : ''}
+                    </div>
+                    <div className="text-center"><CheckIcon className="w-5 h-5 text-green-400 mx-auto" /></div>
+                    <div className="text-center"><XMarkIcon className="w-5 h-5 text-red-400 mx-auto" /></div>
+                    <div className="text-center"><PencilIcon className="w-5 h-5 text-blue-400 mx-auto" /></div>
+                    <div className="text-center"><PercentIcon className="w-5 h-5 text-white mx-auto" /></div>
+                    <div className="text-center">Último Estudo</div>
+                    <div className="text-center">Questões</div>
+                    <div className="text-right">Ações</div>
+                </div>
+
+                {/* Lista de cards de tópicos principais (e sub-cards internos) */}
+                <div>
+                    {groupedTopics.map((group) => {
+                        const { parent, subtopics, isStandaloneSubtopic } = group;
+                        const hasChildren = subtopics.length > 0;
+                        const isParentExpanded = hasChildren && expandedParentIds.has(parent.id);
+                        const completedSubs = subtopics.filter(s => s.status === 'Concluído').length;
+
+                        if (isStandaloneSubtopic) {
+                            return (
+                                <div
+                                    key={parent.id}
+                                    className={`w-full rounded-xl border mb-2.5 overflow-visible transition-colors ${
+                                        parent.status === 'Concluído'
+                                            ? 'border-emerald-500/40 bg-emerald-900/25'
+                                            : 'border-slate-700/70 bg-slate-800/40'
+                                    }`}
+                                >
+                                    <div className={`px-4 py-3 text-sm ${TOPICS_GRID_COLS}`}>
+                                        {renderColumnsForItem(parent, { isSubCard: true })}
+                                    </div>
+                                </div>
+                            );
+                        }
+
+                        return (
+                            <div
+                                key={parent.id}
+                                className={`w-full rounded-xl border mb-2.5 overflow-visible transition-colors ${
+                                    parent.status === 'Concluído'
+                                        ? 'border-emerald-500/40 bg-emerald-900/25'
+                                        : 'border-slate-700/70 bg-slate-800/40'
+                                }`}
+                            >
+                                <div
+                                    onClick={hasChildren ? () => toggleParentExpand(parent.id) : undefined}
+                                    className={`px-4 py-3 text-sm ${TOPICS_GRID_COLS} ${
+                                        hasChildren ? 'cursor-pointer hover:bg-slate-800/60 rounded-xl transition-colors' : ''
+                                    }`}
+                                >
+                                    {renderColumnsForItem(parent, {
+                                        isSubCard: false,
+                                        hasChildren,
+                                        isParentExpanded,
+                                        completedSubs,
+                                        totalSubs: subtopics.length,
+                                    })}
+                                </div>
+
+                                {hasChildren && isParentExpanded && (
+                                    <div className="pt-1 pb-2 border-t border-slate-700/50">
+                                        {subtopics.map((sub) => (
+                                            <div
+                                                key={sub.id}
+                                                className={`rounded-lg border mb-2 mx-3 overflow-visible transition-colors ${
+                                                    sub.status === 'Concluído'
+                                                        ? 'border-emerald-500/40 bg-emerald-900/25'
+                                                        : 'border-slate-700/60 bg-slate-900/50 hover:bg-slate-900/70'
+                                                }`}
+                                            >
+                                                <div className={`pl-3 pr-[3px] py-2.5 text-sm ${TOPICS_GRID_COLS}`}>
+                                                    {renderColumnsForItem(sub, { isSubCard: true })}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
                         );
                     })}
-                </tbody>
-            </table>
+                </div>
+            </div>
         </div>
     );
 };
@@ -339,6 +588,7 @@ const DisciplineRow: React.FC<{
                     plans={plans} 
                     sortOrder={sortOrder}
                     onToggleSort={onToggleSort}
+                    searchActive={searchActive}
                 />
             )}
         </div>
@@ -571,18 +821,23 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                 cleanName: t.cleanName ?? (stripTopicPrefix(t.name) || t.name.trim()),
             }));
             let topicArray = computeHierarchicalNumbers(orderedRawTopics);
-            
-            // Apply incidence filter
-            if (incidenceFilter !== 'Todas') {
-                topicArray = topicArray.filter(t => t.incidence === incidenceFilter);
-            }
 
-            // Apply weight filter to topics
+            // Apply weight filter to topics (before counting incidence totals so cards always reflect all topics & subtopics)
             if (weightFilter !== 'Todas') {
                 topicArray = topicArray.filter(t => {
                     const tWeight = t.weight !== undefined ? t.weight : aggDisc.weight;
                     return Math.abs(tWeight - weightFilter) < 0.0001;
                 });
+            }
+
+            // Count all topics + subtopics per incidence level before applying incidence filter
+            topicArray.forEach(topic => {
+                incidenceCounts[topic.incidence || 'Média']++;
+            });
+
+            // Apply incidence filter
+            if (incidenceFilter !== 'Todas') {
+                topicArray = topicArray.filter(t => t.incidence === incidenceFilter);
             }
 
             let discRevisionStatus: RevisionStatus = null;
@@ -597,8 +852,6 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                 topic.incorrect = topicLogs.reduce((sum, log) => (Number(sum) || 0) + (Number(log.incorrect) || 0), 0);
                 topic.total = (Number(topic.correct) || 0) + (Number(topic.incorrect) || 0);
                 topic.accuracy = topic.total > 0 ? Math.round(((Number(topic.correct) || 0) / Number(topic.total)) * 100) : 0;
-                
-                incidenceCounts[topic.incidence || 'Média']++;
 
                 // Mastered Topics: 80%+ accuracy and 25+ questions
                 if (topic.accuracy >= 80 && topic.total >= 25) {
