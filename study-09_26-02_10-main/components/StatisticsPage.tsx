@@ -12,6 +12,8 @@ import {
     computeHierarchicalNumbers,
     detectSubtopicFromLine,
 } from '../src/utils/topicUtils';
+import { getPerformanceStyle } from '../src/utils/performanceUtils';
+import PerformanceLegend from './PerformanceLegend';
 
 interface StatisticsPageProps {
     plans: StudyPlan[];
@@ -233,11 +235,6 @@ const TopicPerformanceTable: React.FC<{
         });
     };
 
-    const getPerfColor = (p: number) => {
-        if (p < 70) return 'bg-red-600 text-white';
-        if (p < 80) return 'bg-amber-500 text-white';
-        return 'bg-emerald-500 text-white';
-    };
 
     return (
         <div className="bg-gray-800 rounded-lg shadow-lg overflow-hidden">
@@ -262,6 +259,7 @@ const TopicPerformanceTable: React.FC<{
                             </tr>
                         ) : data.map(disc => {
                             const isNotStarted = (disc.totalQuestions || 0) === 0;
+                            const discPerf = getPerformanceStyle(disc.accuracy, disc.totalQuestions, 'solid');
                             const isDiscExpanded = expanded.has(disc.name);
 
                             const childrenCountMap = new Map<string, number>();
@@ -297,11 +295,14 @@ const TopicPerformanceTable: React.FC<{
                                         </td>
                                         <td className="p-4 text-center">
                                             {isNotStarted ? (
-                                                <span className="inline-block px-2.5 py-1 rounded text-[12px] font-bold font-mono bg-gray-700 text-gray-300 border border-gray-600">
+                                                <span className={`inline-block px-2.5 py-1 rounded text-[12px] font-bold font-mono ${discPerf.badgeClass}`}>
                                                     Não iniciada
                                                 </span>
                                             ) : (
-                                                <span className={`inline-block min-w-[60px] px-2 py-1 rounded text-[14px] font-black font-mono ${getPerfColor(disc.accuracy)}`}>
+                                                <span
+                                                    title={discPerf.tooltip}
+                                                    className={`inline-block min-w-[60px] px-2 py-1 rounded text-[14px] font-black font-mono ${discPerf.badgeClass}`}
+                                                >
                                                     {disc.accuracy.toFixed(1)}%
                                                 </span>
                                             )}
@@ -408,15 +409,21 @@ const TopicPerformanceTable: React.FC<{
                                                     {topicNotStarted ? '0 / 0 questões' : `${topic.total} questões`}
                                                 </td>
                                                 <td className="py-3 px-4 text-center">
-                                                    {topicNotStarted ? (
-                                                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-bold font-mono bg-gray-700 text-gray-300 border border-gray-600">
-                                                            Não iniciada
-                                                        </span>
-                                                    ) : (
-                                                        <span className={`inline-block min-w-[50px] px-1.5 py-0.5 rounded text-[13px] font-bold font-mono ${getPerfColor(topic.accuracy)}`}>
-                                                            {topic.accuracy.toFixed(1)}%
-                                                        </span>
-                                                    )}
+                                                    {(() => {
+                                                        const topicPerf = getPerformanceStyle(topic.accuracy, topic.total, 'solid');
+                                                        return topicNotStarted ? (
+                                                            <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold font-mono ${topicPerf.badgeClass}`}>
+                                                                Não iniciada
+                                                            </span>
+                                                        ) : (
+                                                            <span
+                                                                title={topicPerf.tooltip}
+                                                                className={`inline-block min-w-[50px] px-1.5 py-0.5 rounded text-[13px] font-bold font-mono ${topicPerf.badgeClass}`}
+                                                            >
+                                                                {topic.accuracy.toFixed(1)}%
+                                                            </span>
+                                                        );
+                                                    })()}
                                                 </td>
                                                 <td className="py-3 px-4 text-center">
                                                     <button
@@ -929,22 +936,25 @@ const StatisticsPage: React.FC<StatisticsPageProps> = ({ plans, onAddLogRequest,
 
                 {/* SEÇÃO TÓPICO X DESEMPENHO */}
                 <div className="space-y-4">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                    <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
                         <h2 className="text-lg font-black text-white uppercase tracking-widest">Tópico x Desempenho</h2>
-                        <div className="flex items-center gap-3 bg-gray-800 p-1.5 rounded-lg border border-gray-700">
-                            <span className="text-[10px] font-bold text-gray-500 uppercase ml-2">Ordenar por:</span>
-                            <select 
-                                value={sortOrder} 
-                                onChange={(e) => setSortOrder(e.target.value)}
-                                className="bg-gray-900 border-none text-xs font-bold text-emerald-400 focus:ring-0 rounded cursor-pointer"
-                            >
-                                <option value="editalOrder">Ordem do edital</option>
-                                <option value="worstPerformance">Pior desempenho</option>
-                                <option value="bestPerformance">Melhor desempenho</option>
-                                <option value="mostQuestions">Mais questões resolvidas</option>
-                                <option value="mostCorrect">Mais acertos</option>
-                                <option value="mostIncorrect">Mais erros</option>
-                            </select>
+                        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                            <PerformanceLegend />
+                            <div className="flex items-center gap-3 bg-gray-800 p-1.5 rounded-lg border border-gray-700">
+                                <span className="text-[10px] font-bold text-gray-500 uppercase ml-2">Ordenar por:</span>
+                                <select 
+                                    value={sortOrder} 
+                                    onChange={(e) => setSortOrder(e.target.value)}
+                                    className="bg-gray-900 border-none text-xs font-bold text-emerald-400 focus:ring-0 rounded cursor-pointer"
+                                >
+                                    <option value="editalOrder">Ordem do edital</option>
+                                    <option value="worstPerformance">Pior desempenho</option>
+                                    <option value="bestPerformance">Melhor desempenho</option>
+                                    <option value="mostQuestions">Mais questões resolvidas</option>
+                                    <option value="mostCorrect">Mais acertos</option>
+                                    <option value="mostIncorrect">Mais erros</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
                     

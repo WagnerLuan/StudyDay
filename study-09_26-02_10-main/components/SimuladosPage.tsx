@@ -5,6 +5,7 @@ import { PlusCircleIcon, StarIcon, CheckIcon, XMarkIcon, PencilIcon, TrashIcon, 
 import RegistrarSimuladoModal from './RegistrarSimuladoModal';
 import { Simulado, StudyPlan } from '../types';
 import PlanFilter from './PlanFilter';
+import { getPerformanceStyle } from '../src/utils/performanceUtils';
 
 const parseTimeSpentToSeconds = (timeStr?: string): number => {
     if (!timeStr) return 0;
@@ -30,24 +31,17 @@ const formatAverageTimePerQuestion = (totalSeconds: number, totalQuestions: numb
     return `${mins}m ${secs.toString().padStart(2, '0')}s`;
 };
 
-const getPerformanceBadgeClasses = (percentage: number, totalQuestions: number): string => {
-    if (totalQuestions <= 0) {
-        return 'bg-gray-700/70 text-gray-400 border border-gray-600/60';
-    }
-    if (percentage >= 80) {
-        return 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40';
-    }
-    if (percentage >= 70) {
-        return 'bg-amber-500/20 text-amber-400 border border-amber-500/40';
-    }
-    return 'bg-red-500/20 text-red-400 border border-red-500/40';
+const CircularProgress: React.FC<{ percentage: number; totalQuestions: number }> = ({ percentage, totalQuestions }) => {
+    const perf = getPerformanceStyle(percentage, totalQuestions, 'soft');
+    return (
+        <div
+            title={perf.tooltip}
+            className={`relative w-24 h-24 rounded-full bg-gray-700/80 flex items-center justify-center border-2 ${perf.borderClass} ${perf.isLowSample ? 'border-dashed opacity-75' : ''}`}
+        >
+            <span className={`text-2xl font-bold ${perf.textClass}`}>{percentage.toFixed(0)}%</span>
+        </div>
+    );
 };
-
-const CircularProgress: React.FC<{ percentage: number }> = ({ percentage }) => (
-    <div className="relative w-24 h-24 rounded-full bg-gray-700 flex items-center justify-center">
-        <span className="text-2xl font-bold text-white">{percentage.toFixed(0)}%</span>
-    </div>
-);
 
 const SimuladoListItem: React.FC<{ 
     simulado: Simulado; 
@@ -149,9 +143,17 @@ const SimuladoListItem: React.FC<{
                         <StarIcon className="w-5 h-5 text-yellow-400" />
                         <span className="font-semibold text-white">{stats.totalPoints}</span>
                     </div>
-                    <div className="font-bold text-white text-sm bg-gray-700 px-2 py-1 rounded">
-                        {stats.performance.toFixed(0)}%
-                    </div>
+                    {(() => {
+                        const summaryPerf = getPerformanceStyle(stats.performance, stats.totalQuestions, 'soft');
+                        return (
+                            <div
+                                title={summaryPerf.tooltip}
+                                className={`font-bold text-sm px-2.5 py-1 rounded ${summaryPerf.badgeClass}`}
+                            >
+                                {stats.performance.toFixed(0)}%
+                            </div>
+                        );
+                    })()}
                 </div>
                  <div className="flex items-center gap-2">
                     <button onClick={() => onEdit(simulado)} className="p-2 text-gray-400 hover:text-white" title="Editar"><PencilIcon className="w-5 h-5" /></button>
@@ -205,6 +207,7 @@ const SimuladoListItem: React.FC<{
                                             const incorrect = Number(d.incorrectAnswers) || 0;
                                             const percentage = totalQ > 0 ? (correct / totalQ) * 100 : 0;
                                             const discColor = getDisciplineColor(simulado.plan_id, d.name);
+                                            const discPerf = getPerformanceStyle(percentage, totalQ, 'soft');
 
                                             return (
                                                 <tr key={d.id || `${d.name}-${idx}`} className="hover:bg-gray-800/40 transition-colors">
@@ -221,7 +224,10 @@ const SimuladoListItem: React.FC<{
                                                     <td className="py-2 px-3 text-center text-green-400 font-semibold">{correct}</td>
                                                     <td className="py-2 px-3 text-center text-red-400 font-semibold">{incorrect}</td>
                                                     <td className="py-2 pl-3 text-right">
-                                                        <span className={`inline-block px-2 py-0.5 rounded text-xs font-bold ${getPerformanceBadgeClasses(percentage, totalQ)}`}>
+                                                        <span
+                                                            title={discPerf.tooltip}
+                                                            className={`inline-block px-2 py-0.5 rounded text-xs font-bold ${discPerf.badgeClass}`}
+                                                        >
                                                             {percentage.toFixed(0)}%
                                                         </span>
                                                     </td>
@@ -343,7 +349,7 @@ const SimuladosPage: React.FC<SimuladosPageProps> = ({
 
     const overallStats = React.useMemo(() => {
         if (filteredSimulados.length === 0) {
-            return { average: 0, avgTimePerQuestion: '--' };
+            return { average: 0, avgTimePerQuestion: '--', totalQuestions: 0 };
         }
         
         let totalCorrect = 0;
@@ -360,8 +366,13 @@ const SimuladosPage: React.FC<SimuladosPageProps> = ({
         
         const average = totalQuestions > 0 ? (totalCorrect / totalQuestions) * 100 : 0;
         const avgTimePerQuestion = formatAverageTimePerQuestion(totalSeconds, totalQuestions);
-        return { average, avgTimePerQuestion };
+        return { average, avgTimePerQuestion, totalQuestions };
     }, [filteredSimulados]);
+
+    const overallPerfStyle = React.useMemo(
+        () => getPerformanceStyle(overallStats.average, overallStats.totalQuestions, 'soft'),
+        [overallStats.average, overallStats.totalQuestions]
+    );
 
     const chartData = React.useMemo(() => {
         const chronologicalSimulados = [...filteredSimulados].sort(
@@ -456,7 +467,9 @@ const SimuladosPage: React.FC<SimuladosPageProps> = ({
                             <div className="lg:col-span-1 space-y-6">
                                 <div className="bg-gray-800 p-6 rounded-lg shadow-lg">
                                     <h2 className="text-gray-300 font-semibold mb-2 text-base">Média Geral</h2>
-                                    <p className="text-5xl font-bold text-emerald-500">{overallStats.average.toFixed(0)}%</p>
+                                    <p title={overallPerfStyle.tooltip} className={`text-5xl font-bold ${overallPerfStyle.textClass}`}>
+                                        {overallStats.average.toFixed(0)}%
+                                    </p>
                                     <p className="text-xs text-gray-500 mt-2 font-bold uppercase tracking-wider">
                                         Simulados Realizados: <span className="text-lg font-bold text-emerald-400">{filteredSimulados.length}</span>
                                     </p>
@@ -479,7 +492,10 @@ const SimuladosPage: React.FC<SimuladosPageProps> = ({
                                             <p className="font-semibold text-gray-400">Erros: <span className="text-red-400">{latestSimuladoStats.erros}</span></p>
                                             <p className="font-semibold text-gray-400">Brancos: <span className="text-gray-300">{latestSimuladoStats.brancos}</span></p>
                                         </div>
-                                        <CircularProgress percentage={latestSimuladoStats.performance} />
+                                        <CircularProgress
+                                            percentage={latestSimuladoStats.performance}
+                                            totalQuestions={latestSimuladoStats.totalQuestions}
+                                        />
                                     </div>
                                 </div>
                             </div>

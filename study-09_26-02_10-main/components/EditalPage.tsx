@@ -9,6 +9,8 @@ import { matchEditalText, TextRange } from '../src/utils/editalSearchUtils';
 import PlanFilter from './PlanFilter';
 import RevisionSummaryPanel from './RevisionSummaryPanel';
 import IncidenceSelector, { INCIDENCE_CONFIG, INCIDENCE_LEVELS } from './IncidenceSelector';
+import { getPerformanceStyle } from '../src/utils/performanceUtils';
+import PerformanceLegend from './PerformanceLegend';
 
 type RevisionStatus = 'late' | 'on-time' | null;
 
@@ -74,11 +76,6 @@ const HighlightedText: React.FC<{ text: string; ranges?: TextRange[] }> = ({ tex
     return <>{parts}</>;
 };
 
-const getAccuracyColor = (accuracy: number) => {
-    if (accuracy >= 80) return 'text-green-400';
-    if (accuracy >= 65) return 'text-yellow-400';
-    return 'text-red-500';
-};
 
 const RevisionIndicator: React.FC<{ status: RevisionStatus }> = ({ status }) => {
     if (!status) return null;
@@ -230,6 +227,7 @@ const TopicsTable: React.FC<{
         const displayNum = item.displayNumber || '';
         const cleanTitle = item.cleanName ?? (stripTopicPrefix(item.name) || item.name.trim());
         const subProgressPct = totalSubs > 0 ? Math.round((completedSubs / totalSubs) * 100) : 0;
+        const topicPerf = getPerformanceStyle(item.accuracy, item.total, 'soft');
 
         return (
             <>
@@ -321,8 +319,13 @@ const TopicsTable: React.FC<{
                 <div className="text-center text-blue-400 font-semibold">{item.total}</div>
 
                 {/* Coluna 6: Percentual % */}
-                <div className={`text-center font-bold ${getAccuracyColor(item.accuracy)}`}>
-                    {item.accuracy}%
+                <div className="flex justify-center">
+                    <span
+                        title={topicPerf.tooltip}
+                        className={`inline-flex items-center justify-center min-w-[44px] px-1.5 py-0.5 rounded text-xs font-bold font-mono ${topicPerf.badgeClass}`}
+                    >
+                        {item.accuracy}%
+                    </span>
                 </div>
 
                 {/* Coluna 7: Último Estudo */}
@@ -540,6 +543,7 @@ const DisciplineRow: React.FC<{
     }, [isTarget]);
 
     const primaryDiscId = discipline.originalDisciplines[0]?.disciplineId || discipline.name.replace(/\s+/g, '-').toLowerCase();
+    const discPerf = getPerformanceStyle(discipline.accuracy, discipline.totalQuestions, 'soft');
     return (
         <div 
             ref={rowRef} 
@@ -564,12 +568,17 @@ const DisciplineRow: React.FC<{
                     </div>
                 </div>
                 <div className="flex items-center gap-4">
-                    <div className="text-xs font-bold px-3 py-1.5 rounded-md bg-gray-900/50">
+                    <div className="text-xs font-bold px-3 py-1.5 rounded-md bg-gray-900/50 flex items-center">
                         <span className="text-green-400">{discipline.totalCorrect}</span>
                         <span className="text-gray-400 mx-1">/</span>
                         <span className="text-red-400">{discipline.totalIncorrect}</span>
-                        <span className="text-gray-400 mx-1">|</span>
-                        <span className={`font-bold ${getAccuracyColor(discipline.accuracy)}`}>{discipline.accuracy}%</span>
+                        <span className="text-gray-400 mx-1.5">|</span>
+                        <span
+                            title={discPerf.tooltip}
+                            className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-bold font-mono ${discPerf.badgeClass}`}
+                        >
+                            {discipline.accuracy}%
+                        </span>
                     </div>
                     <div className="w-24 flex items-center gap-2">
                         <div className="flex-grow bg-gray-700 rounded-full h-2">
@@ -1126,6 +1135,10 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                 </div>
 
                 <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                        <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">Disciplinas</span>
+                        <PerformanceLegend />
+                    </div>
                     {displayedDisciplines.map(discipline => (
                         <DisciplineRow 
                             key={discipline.name} 
