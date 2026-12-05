@@ -14,7 +14,10 @@ const ManualCycleCreator: React.FC<ManualCycleCreatorProps> = ({ allDisciplines,
     
     // Form state for adding a new session
     const [selectedDisciplineId, setSelectedDisciplineId] = React.useState<string>('');
-    const [sessionDuration, setSessionDuration] = React.useState<number>(60);
+    const [durationHours, setDurationHours] = React.useState<number>(1);
+    const [durationMinutes, setDurationMinutes] = React.useState<number>(30);
+
+    const totalSessionMinutes = durationHours * 60 + durationMinutes;
 
     const uniqueDisciplines = React.useMemo(() => {
         const seen = new Set<string>();
@@ -24,10 +27,41 @@ const ManualCycleCreator: React.FC<ManualCycleCreatorProps> = ({ allDisciplines,
             return true;
         }).sort((a, b) => a.name.localeCompare(b.name));
     }, [allDisciplines]);
+
+    const handleHoursChange = (rawValue: string) => {
+        if (rawValue === '') {
+            setDurationHours(0);
+            return;
+        }
+        const parsed = parseInt(rawValue, 10);
+        if (Number.isNaN(parsed)) return;
+        setDurationHours(Math.max(0, Math.min(12, parsed)));
+    };
+
+    const handleMinutesChange = (rawValue: string) => {
+        if (rawValue === '') {
+            setDurationMinutes(0);
+            return;
+        }
+        const parsed = parseInt(rawValue, 10);
+        if (Number.isNaN(parsed)) return;
+        const nonNegative = Math.max(0, parsed);
+        if (nonNegative >= 60) {
+            const normalizedTotal = Math.min(12 * 60 + 59, durationHours * 60 + nonNegative);
+            setDurationHours(Math.floor(normalizedTotal / 60));
+            setDurationMinutes(normalizedTotal % 60);
+        } else {
+            setDurationMinutes(nonNegative);
+        }
+    };
+
+    const applyQuickDuration = (totalMins: number) => {
+        setDurationHours(Math.floor(totalMins / 60));
+        setDurationMinutes(totalMins % 60);
+    };
     
     const handleAddSession = () => {
-        if (!selectedDisciplineId || sessionDuration <= 0) {
-            alert("Selecione uma disciplina e uma duração válida.");
+        if (!selectedDisciplineId || totalSessionMinutes <= 0) {
             return;
         }
         
@@ -38,7 +72,7 @@ const ManualCycleCreator: React.FC<ManualCycleCreatorProps> = ({ allDisciplines,
             id: `manual-session-${new Date().getTime()}`,
             disciplineName: discipline.name,
             disciplineColor: discipline.color,
-            totalTime: sessionDuration,
+            totalTime: totalSessionMinutes,
             studiedTime: 0,
             status: 'Pendente',
             planId: discipline.planId,
@@ -48,7 +82,8 @@ const ManualCycleCreator: React.FC<ManualCycleCreatorProps> = ({ allDisciplines,
         setSessions(prev => [...prev, newSession]);
         // Reset form
         setSelectedDisciplineId('');
-        setSessionDuration(60);
+        setDurationHours(1);
+        setDurationMinutes(30);
     };
     
     const handleRemoveSession = (sessionId: string) => {
@@ -65,6 +100,22 @@ const ManualCycleCreator: React.FC<ManualCycleCreatorProps> = ({ allDisciplines,
         const sign = mins < 0 ? "-" : "";
         return `${sign}${hours}h ${minutes}min`;
     };
+
+    const formatSessionDuration = (totalMinutes: number) => {
+        const safe = Math.max(0, Math.round(totalMinutes));
+        const hours = Math.floor(safe / 60);
+        const minutes = safe % 60;
+        if (hours === 0) return `${minutes}min`;
+        if (minutes === 0) return `${hours}h`;
+        return `${hours}h ${minutes}min`;
+    };
+
+    const quickDurations = [
+        { label: '45m', minutes: 45 },
+        { label: '1h', minutes: 60 },
+        { label: '1h 30m', minutes: 90 },
+        { label: '2h', minutes: 120 },
+    ];
 
     return (
         <div className="bg-gray-800 rounded-xl shadow-2xl p-8 w-full max-w-5xl mx-auto my-8">
@@ -93,20 +144,62 @@ const ManualCycleCreator: React.FC<ManualCycleCreatorProps> = ({ allDisciplines,
                                 </select>
                             </div>
                             <div>
-                                <label className="block text-sm font-semibold text-gray-300 mb-2">Duração (minutos)</label>
-                                <input
-                                    type="number"
-                                    min="15"
-                                    step="15"
-                                    value={sessionDuration}
-                                    onChange={e => setSessionDuration(Number(e.target.value))}
-                                    className="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                                />
+                                <label className="block text-sm font-semibold text-gray-300 mb-2">Duração</label>
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="relative">
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            max={12}
+                                            value={durationHours}
+                                            onChange={e => handleHoursChange(e.target.value)}
+                                            aria-label="Horas"
+                                            className="w-full bg-gray-700 border border-gray-600 rounded-lg pl-4 pr-10 py-2 text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                        />
+                                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-gray-400">
+                                            h
+                                        </span>
+                                    </div>
+                                    <div className="relative">
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            max={59}
+                                            step={5}
+                                            value={durationMinutes}
+                                            onChange={e => handleMinutesChange(e.target.value)}
+                                            aria-label="Minutos"
+                                            className="w-full bg-gray-700 border border-gray-600 rounded-lg pl-4 pr-12 py-2 text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                        />
+                                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-gray-400">
+                                            min
+                                        </span>
+                                    </div>
+                                </div>
+                                <div className="flex flex-wrap gap-2 mt-2.5">
+                                    {quickDurations.map(preset => {
+                                        const isActive = totalSessionMinutes === preset.minutes;
+                                        return (
+                                            <button
+                                                key={preset.label}
+                                                type="button"
+                                                onClick={() => applyQuickDuration(preset.minutes)}
+                                                className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                                                    isActive
+                                                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60'
+                                                        : 'bg-gray-800 hover:bg-gray-700 text-gray-300 border-gray-600'
+                                                }`}
+                                            >
+                                                {preset.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             </div>
                             <button
                                 onClick={handleAddSession}
-                                className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-2 px-4 rounded-lg flex items-center justify-center gap-2 transition-colors disabled:bg-gray-500/50"
-                                disabled={!selectedDisciplineId || sessionDuration <= 0}
+                                className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-2 px-4 rounded-lg flex items-center justify-center gap-2 transition-colors disabled:bg-gray-500/50 disabled:cursor-not-allowed"
+                                disabled={!selectedDisciplineId || totalSessionMinutes <= 0}
                             >
                                 <PlusIcon className="w-5 h-5" />
                                 Adicionar
@@ -147,12 +240,11 @@ const ManualCycleCreator: React.FC<ManualCycleCreatorProps> = ({ allDisciplines,
                                 <p className="text-gray-500 text-center">Adicione sua primeira sessão de estudo.</p>
                             </div>
                         ) : (
-                            sessions.map((session, index) => (
+                            sessions.map((session) => (
                                 <div key={session.id} className="bg-gray-700 rounded-lg p-3 flex justify-between items-center animate-fade-in border-l-4" style={{borderColor: session.disciplineColor}}>
                                     <div>
                                         <p className="font-bold text-white">{session.disciplineName}</p>
-
-                                        <p className="text-sm text-gray-400">{session.totalTime} minutos</p>
+                                        <p className="text-sm text-gray-400">{formatSessionDuration(session.totalTime)}</p>
                                     </div>
                                     <button onClick={() => handleRemoveSession(session.id)} className="text-red-500 hover:text-red-400 p-1 rounded-full">
                                         <TrashIcon className="w-5 h-5"/>

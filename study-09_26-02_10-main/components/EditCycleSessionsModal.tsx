@@ -11,10 +11,10 @@ interface EditCycleSessionsModalProps {
 }
 
 const formatTime = (minutes: number) => {
-    if (minutes === 0) return '0h 0m';
-    const hours = Math.floor(minutes / 60);
-    const remainingMinutes = minutes % 60;
-    return `${hours}h ${remainingMinutes}m`;
+    const safeMinutes = Math.max(0, Math.round(minutes));
+    const hours = Math.floor(safeMinutes / 60);
+    const remainingMinutes = safeMinutes % 60;
+    return `${hours}h ${remainingMinutes}min`;
 };
 
 const EditCycleSessionsModal: React.FC<EditCycleSessionsModalProps> = ({ isOpen, onClose, onSave, cycle, plans }) => {
@@ -55,17 +55,46 @@ const EditCycleSessionsModal: React.FC<EditCycleSessionsModalProps> = ({ isOpen,
     const handleTimeChange = (sessionId: string, newTime: number) => {
         setEditableSessions(prev =>
             prev.map(session =>
-                session.id === sessionId ? { ...session, totalTime: Math.max(0, newTime) } : session
+                session.id === sessionId
+                    ? { ...session, totalTime: Math.max(0, Math.min(12 * 60 + 59, Math.round(newTime))) }
+                    : session
             )
         );
     };
 
     const handleAdjustTime = (sessionId: string, adjustment: number) => {
         setEditableSessions(prev =>
-            prev.map(session =>
-                session.id === sessionId ? { ...session, totalTime: Math.max(0, session.totalTime + adjustment) } : session
-            )
+            prev.map(session => {
+                if (session.id !== sessionId) return session;
+                if (adjustment < 0) {
+                    const next = session.totalTime <= 5 ? session.totalTime : Math.max(5, session.totalTime + adjustment);
+                    return { ...session, totalTime: next };
+                }
+                return { ...session, totalTime: Math.min(12 * 60 + 59, session.totalTime + adjustment) };
+            })
         );
+    };
+
+    const handleSessionHoursChange = (sessionId: string, rawValue: string, currentMinutes: number) => {
+        if (rawValue === '') {
+            handleTimeChange(sessionId, currentMinutes);
+            return;
+        }
+        const parsed = parseInt(rawValue, 10);
+        if (Number.isNaN(parsed)) return;
+        const clampedHours = Math.max(0, Math.min(12, parsed));
+        handleTimeChange(sessionId, clampedHours * 60 + currentMinutes);
+    };
+
+    const handleSessionMinutesChange = (sessionId: string, rawValue: string, currentHours: number) => {
+        if (rawValue === '') {
+            handleTimeChange(sessionId, currentHours * 60);
+            return;
+        }
+        const parsed = parseInt(rawValue, 10);
+        if (Number.isNaN(parsed)) return;
+        const nonNegative = Math.max(0, parsed);
+        handleTimeChange(sessionId, currentHours * 60 + nonNegative);
     };
 
     const handleRemoveSession = (sessionId: string) => {
@@ -119,47 +148,71 @@ const EditCycleSessionsModal: React.FC<EditCycleSessionsModalProps> = ({ isOpen,
                     {editableSessions.length === 0 ? (
                         <p className="text-gray-500 text-center">Nenhuma sessão para editar.</p>
                     ) : (
-                        editableSessions.map(session => (
-                            <div key={session.id} className="bg-gray-700/50 rounded-lg p-4 flex items-center justify-between border-l-4" style={{ borderColor: session.disciplineColor }}>
-                                <div className="flex-grow">
-                                    <h4 className="font-bold text-white">{session.disciplineName}</h4>
-                                    <p className="text-sm text-gray-400">{session.topicName || 'Sessão de Estudo'}</p>
+                        editableSessions.map(session => {
+                            const hours = Math.floor(session.totalTime / 60);
+                            const minutes = session.totalTime % 60;
+                            return (
+                                <div key={session.id} className="bg-gray-700/50 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-l-4" style={{ borderColor: session.disciplineColor }}>
+                                    <div className="flex-grow min-w-0">
+                                        <h4 className="font-bold text-white truncate">{session.disciplineName}</h4>
+                                        <p className="text-sm text-gray-400 truncate">{session.topicName || 'Sessão de Estudo'}</p>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap justify-end flex-shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleAdjustTime(session.id, -15)}
+                                            disabled={session.totalTime <= 5}
+                                            className="bg-gray-600 hover:bg-gray-500 disabled:opacity-40 disabled:cursor-not-allowed text-white px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer"
+                                            aria-label="Diminuir 15 minutos"
+                                        >
+                                            -15m
+                                        </button>
+                                        <div className="flex items-center gap-1">
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                max={12}
+                                                value={hours}
+                                                onChange={(e) => handleSessionHoursChange(session.id, e.target.value, minutes)}
+                                                aria-label={`Horas de ${session.disciplineName}`}
+                                                className="w-14 bg-gray-800 border border-gray-600 rounded-lg px-2 py-1 text-center text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                            />
+                                            <span className="text-gray-400 text-xs font-semibold">h</span>
+                                        </div>
+                                        <div className="flex items-center gap-1">
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                max={59}
+                                                step={5}
+                                                value={minutes}
+                                                onChange={(e) => handleSessionMinutesChange(session.id, e.target.value, hours)}
+                                                aria-label={`Minutos de ${session.disciplineName}`}
+                                                className="w-14 bg-gray-800 border border-gray-600 rounded-lg px-2 py-1 text-center text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                            />
+                                            <span className="text-gray-400 text-xs font-semibold">min</span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleAdjustTime(session.id, 15)}
+                                            className="bg-gray-600 hover:bg-gray-500 text-white px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer"
+                                            aria-label="Aumentar 15 minutos"
+                                        >
+                                            +15m
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRemoveSession(session.id)}
+                                            className="text-red-500 hover:text-red-400 p-1 rounded-full ml-1 cursor-pointer"
+                                            aria-label="Excluir disciplina do ciclo"
+                                            title="Excluir"
+                                        >
+                                            <TrashIcon className="w-5 h-5" />
+                                        </button>
+                                    </div>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    <button
-                                        onClick={() => handleAdjustTime(session.id, -5)}
-                                        className="bg-gray-600 hover:bg-gray-500 text-white px-2 py-1 rounded-md text-sm transition-colors"
-                                        aria-label="Diminuir 5 minutos"
-                                    >
-                                        -5
-                                    </button>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        step="5"
-                                        value={session.totalTime}
-                                        onChange={(e) => handleTimeChange(session.id, Number(e.target.value))}
-                                        className="w-20 bg-gray-800 border border-gray-600 rounded-lg px-2 py-1 text-center focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                                    />
-                                    <button
-                                        onClick={() => handleAdjustTime(session.id, 5)}
-                                        className="bg-gray-600 hover:bg-gray-500 text-white px-2 py-1 rounded-md text-sm transition-colors"
-                                        aria-label="Aumentar 5 minutos"
-                                    >
-                                        +5
-                                    </button>
-                                    <span className="text-gray-400">min</span>
-                                    <button
-                                        onClick={() => handleRemoveSession(session.id)}
-                                        className="text-red-500 hover:text-red-400 p-1 rounded-full ml-2"
-                                        aria-label="Excluir disciplina do ciclo"
-                                        title="Excluir"
-                                    >
-                                        <TrashIcon className="w-5 h-5" />
-                                    </button>
-                                </div>
-                            </div>
-                        ))
+                            );
+                        })
                     )}
 
                     {/* Add New Discipline Section */}
