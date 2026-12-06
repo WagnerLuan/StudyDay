@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Discipline, StudyPlan, Topic, HistoryLog } from '../types';
+import { Discipline, StudyPlan, Topic, HistoryLog, STUDY_CATEGORY_OPTIONS } from '../types';
 import MultiSelectCategory from './MultiSelectCategory';
 
 export interface StudyLogFormData {
@@ -77,7 +77,7 @@ const parseDisplayTimeToInput = (timeStr: string): string => {
     return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:00`;
 };
 
-const CATEGORY_OPTIONS = ['Teoria', 'Revisão', 'Questões', 'Leitura de Lei', 'Jurisprudência', 'Vídeoaulas'];
+const CATEGORY_OPTIONS: string[] = [...STUDY_CATEGORY_OPTIONS];
 const REVIEW_PRESET_DAYS = [1, 7, 15, 30] as const;
 const WEEKDAY_NAMES_PT = [
     'Domingo',

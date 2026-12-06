@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, ClipboardCheck, PenTool } from 'lucide-react';
 import { XIcon, BookOpenIcon, QuestionMarkCircleIcon, FileTextIcon, GavelIcon, CalendarIcon, VideoIcon } from '../constants';
 import { StudyPlan } from '../types';
 
@@ -212,6 +212,8 @@ const AdvancedFilterModal: React.FC<AdvancedFilterModalProps> = ({
         { label: 'Leitura de Lei', icon: <FileTextIcon className="w-5 h-5" /> },
         { label: 'Jurisprudência', icon: <GavelIcon className="w-5 h-5" /> },
         { label: 'Vídeoaulas', icon: <VideoIcon className="w-5 h-5" /> },
+        { label: 'Simulado', icon: <ClipboardCheck className="w-5 h-5" /> },
+        { label: 'Redação', icon: <PenTool className="w-5 h-5" /> },
     ];
 
     const thisWeekRange = getPeriodRange('thisWeek');

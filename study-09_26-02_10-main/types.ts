@@ -220,6 +220,27 @@ export interface GeneratedCycle {
     planId: string; // NEW: Add planId to GeneratedCycle
 }
 
+export type StudyCategory =
+    | 'Teoria'
+    | 'Revisão'
+    | 'Questões'
+    | 'Leitura de Lei'
+    | 'Jurisprudência'
+    | 'Vídeoaulas'
+    | 'Simulado'
+    | 'Redação';
+
+export const STUDY_CATEGORY_OPTIONS: StudyCategory[] = [
+    'Teoria',
+    'Revisão',
+    'Questões',
+    'Leitura de Lei',
+    'Jurisprudência',
+    'Vídeoaulas',
+    'Simulado',
+    'Redação',
+];
+
 export interface StudyLogFormData {
     date: Date;
     category: string; // Alterado de união para string para suportar multi-seleção (ex: "Teoria, Questões")

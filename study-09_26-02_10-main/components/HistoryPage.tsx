@@ -172,12 +172,14 @@ const HistoryPage: React.FC<HistoryPageProps> = ({ plans, onAddLogRequest, onEdi
             'Leitura de Lei': 'bg-green-500/20 text-green-300 border-green-500/30',
             'Jurisprudência': 'bg-pink-500/20 text-pink-300 border-pink-500/30',
             'Vídeoaulas': 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30',
+            'Simulado': 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+            'Redação': 'bg-orange-500/20 text-orange-300 border-orange-500/30',
         };
 
         return (
             <div className="flex flex-wrap gap-1">
                 {categories.map(cat => (
-                    <span key={cat} className={`px-2 py-0.5 text-[10px] font-bold rounded border ${categoryColors[cat] || 'bg-gray-500/20 text-gray-300 border-gray-500/30'}`}>
+                    <span key={cat} className={`px-2 py-0.5 text-[10px] font-bold rounded border ${categoryColors[cat] || 'bg-slate-500/20 text-slate-300 border-slate-500/30'}`}>
                         {cat}
                     </span>
                 ))}
