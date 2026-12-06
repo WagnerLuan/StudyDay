@@ -61,8 +61,21 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
     }, [planId, plans, simuladoToEdit]);
 
     const handleDisciplineChange = (id: string, field: keyof SimuladoDiscipline, value: string | number) => {
-        const val = value === '' ? 0 : Number(value);
-        setDisciplines(prev => prev.map(d => d.id === id ? { ...d, [field]: isNaN(val) ? 0 : val } : d));
+        const parsed = value === '' ? 0 : Number(value);
+        const safeVal = isNaN(parsed) ? 0 : Math.max(0, parsed);
+        setDisciplines(prev =>
+            prev.map(d => {
+                if (d.id !== id) return d;
+                const updated = { ...d, [field]: safeVal };
+                const c = Math.max(0, Number(updated.correctAnswers) || 0);
+                const i = Math.max(0, Number(updated.incorrectAnswers) || 0);
+                const b = Math.max(0, Number(updated.blankAnswers) || 0);
+                return {
+                    ...updated,
+                    totalQuestions: c + i + b,
+                };
+            })
+        );
     };
 
     const handleRemoveDiscipline = (id: string) => {
@@ -82,10 +95,10 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
         disciplines.forEach(d => {
             const weight = Number(d.weight) || 0;
             if (weight !== 1) hasCustomWeights = true;
-            const q = Number(d.totalQuestions) || 0;
-            const c = Number(d.correctAnswers) || 0;
-            const i = Number(d.incorrectAnswers) || 0;
-            const b = Number(d.blankAnswers) || 0;
+            const c = Math.max(0, Number(d.correctAnswers) || 0);
+            const i = Math.max(0, Number(d.incorrectAnswers) || 0);
+            const b = Math.max(0, Number(d.blankAnswers) || 0);
+            const q = c + i + b;
 
             totalQuestions += q;
             totalCorrect += c;
@@ -122,6 +135,18 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
             alert('Informe o nome do simulado.');
             return;
         }
+        const normalizedDisciplines: SimuladoDiscipline[] = disciplines.map(d => {
+            const c = Math.max(0, Number(d.correctAnswers) || 0);
+            const i = Math.max(0, Number(d.incorrectAnswers) || 0);
+            const b = Math.max(0, Number(d.blankAnswers) || 0);
+            return {
+                ...d,
+                correctAnswers: c,
+                incorrectAnswers: i,
+                blankAnswers: b,
+                totalQuestions: c + i + b,
+            };
+        });
         onSave({ 
             id: simuladoToEdit?.id,
             plan_id: planId, 
@@ -130,7 +155,7 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
             examStyle, 
             examBoard, 
             timeSpent, 
-            disciplines 
+            disciplines: normalizedDisciplines 
         });
     };
 
@@ -192,10 +217,10 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                                 <tr>
                                     <th className="p-3 w-2/5 font-semibold text-gray-300">Disciplina</th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Peso</th>
-                                    <th className="p-3 text-center font-semibold text-gray-300">Qtd.</th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Certas</th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Erradas</th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Brancas</th>
+                                    <th className="p-3 text-center font-semibold text-gray-300">Qtd.</th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Pontos</th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Aprov.</th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Ação</th>
@@ -204,8 +229,10 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                             <tbody className="divide-y divide-gray-700/60">
                                 {disciplines.map(d => {
                                     const weight = Number(d.weight) || 0;
-                                    const totalQ = Number(d.totalQuestions) || 0;
-                                    const correctQ = Number(d.correctAnswers) || 0;
+                                    const correctQ = Math.max(0, Number(d.correctAnswers) || 0);
+                                    const incorrectQ = Math.max(0, Number(d.incorrectAnswers) || 0);
+                                    const blankQ = Math.max(0, Number(d.blankAnswers) || 0);
+                                    const totalQ = correctQ + incorrectQ + blankQ;
                                     const pontos = weight * correctQ;
                                     const aproveitamento = totalQ > 0 ? (correctQ / totalQ) * 100 : 0;
                                     return (
@@ -214,7 +241,7 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                                             <td className="p-2 text-center">
                                                 <input 
                                                     type="number" 
-                                                    min="0"
+                                                    min={0}
                                                     value={d.weight} 
                                                     onFocus={e => e.target.select()}
                                                     onChange={e => handleDisciplineChange(d.id, 'weight', e.target.value)} 
@@ -224,17 +251,7 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                                             <td className="p-2 text-center">
                                                 <input 
                                                     type="number" 
-                                                    min="0"
-                                                    value={d.totalQuestions} 
-                                                    onFocus={e => e.target.select()}
-                                                    onChange={e => handleDisciplineChange(d.id, 'totalQuestions', e.target.value)} 
-                                                    className="w-16 bg-gray-700 text-center p-2 rounded-md border border-gray-600 focus:ring-1 focus:ring-emerald-500"
-                                                />
-                                            </td>
-                                            <td className="p-2 text-center">
-                                                <input 
-                                                    type="number" 
-                                                    min="0"
+                                                    min={0}
                                                     value={d.correctAnswers} 
                                                     onFocus={e => e.target.select()}
                                                     onChange={e => handleDisciplineChange(d.id, 'correctAnswers', e.target.value)} 
@@ -244,7 +261,7 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                                             <td className="p-2 text-center">
                                                 <input 
                                                     type="number" 
-                                                    min="0"
+                                                    min={0}
                                                     value={d.incorrectAnswers} 
                                                     onFocus={e => e.target.select()}
                                                     onChange={e => handleDisciplineChange(d.id, 'incorrectAnswers', e.target.value)} 
@@ -254,17 +271,31 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                                             <td className="p-2 text-center">
                                                 <input 
                                                     type="number" 
-                                                    min="0"
+                                                    min={0}
                                                     value={d.blankAnswers} 
                                                     onFocus={e => e.target.select()}
                                                     onChange={e => handleDisciplineChange(d.id, 'blankAnswers', e.target.value)} 
                                                     className="w-16 bg-gray-700 text-center p-2 rounded-md border border-gray-600 focus:ring-1 focus:ring-emerald-500"
                                                 />
                                             </td>
+                                            <td className="p-2 text-center">
+                                                <span className="inline-block min-w-12 px-2.5 py-1.5 rounded-md bg-slate-800/80 border border-slate-700 font-bold text-slate-100">
+                                                    {totalQ}
+                                                </span>
+                                            </td>
                                             <td className="p-2 text-center font-bold text-yellow-400">{pontos}</td>
                                             <td className="p-2 text-center font-bold text-white">{aproveitamento.toFixed(0)}%</td>
                                             <td className="p-2 text-center">
-                                                <button onClick={() => handleRemoveDiscipline(d.id)} className="text-red-500 hover:text-red-400 p-1.5 hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer" title="Remover disciplina"><TrashIcon className="w-5 h-5"/></button>
+                                                <button
+                                                    type="button"
+                                                    tabIndex={-1}
+                                                    onClick={() => handleRemoveDiscipline(d.id)}
+                                                    className="text-red-500 hover:text-red-400 p-1.5 hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer"
+                                                    title="Remover disciplina"
+                                                    aria-label={`Remover disciplina ${d.name}`}
+                                                >
+                                                    <TrashIcon className="w-5 h-5"/>
+                                                </button>
                                             </td>
                                         </tr>
                                     );
@@ -280,11 +311,6 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                                             -
                                         </td>
                                         <td className="p-3 text-center bg-gray-900">
-                                            <span className="inline-block min-w-16 px-2.5 py-1.5 bg-gray-800 text-white font-bold text-sm rounded-md border border-gray-600 shadow-inner">
-                                                {totals.totalQuestions}
-                                            </span>
-                                        </td>
-                                        <td className="p-3 text-center bg-gray-900">
                                             <span className="inline-block min-w-16 px-2.5 py-1.5 bg-green-950/70 text-green-300 font-bold text-sm rounded-md border border-green-700/70 shadow-inner">
                                                 {totals.totalCorrect}
                                             </span>
@@ -297,6 +323,11 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                                         <td className="p-3 text-center bg-gray-900">
                                             <span className="inline-block min-w-16 px-2.5 py-1.5 bg-gray-800 text-gray-300 font-bold text-sm rounded-md border border-gray-600 shadow-inner">
                                                 {totals.totalBlank}
+                                            </span>
+                                        </td>
+                                        <td className="p-3 text-center bg-gray-900">
+                                            <span className="inline-block min-w-16 px-2.5 py-1.5 bg-slate-800 text-slate-100 font-bold text-sm rounded-md border border-slate-600 shadow-inner">
+                                                {totals.totalQuestions}
                                             </span>
                                         </td>
                                         <td className="p-3 text-center font-extrabold text-yellow-400 text-base bg-gray-900">
