@@ -78,6 +78,26 @@ const parseDisplayTimeToInput = (timeStr: string): string => {
 };
 
 const CATEGORY_OPTIONS = ['Teoria', 'Revisão', 'Questões', 'Leitura de Lei', 'Jurisprudência', 'Vídeoaulas'];
+const REVIEW_PRESET_DAYS = [1, 7, 15, 30] as const;
+const WEEKDAY_NAMES_PT = [
+    'Domingo',
+    'Segunda-feira',
+    'Terça-feira',
+    'Quarta-feira',
+    'Quinta-feira',
+    'Sexta-feira',
+    'Sábado',
+] as const;
+
+const formatReviewPreviewDate = (baseDate: Date, daysToAdd: number): string => {
+    const safeBase = baseDate instanceof Date && !isNaN(baseDate.getTime()) ? baseDate : new Date();
+    const target = new Date(safeBase.getFullYear(), safeBase.getMonth(), safeBase.getDate() + daysToAdd);
+    const dd = String(target.getDate()).padStart(2, '0');
+    const mm = String(target.getMonth() + 1).padStart(2, '0');
+    const yyyy = target.getFullYear();
+    const weekday = WEEKDAY_NAMES_PT[target.getDay()];
+    return `${dd}/${mm}/${yyyy} (${weekday})`;
+};
 
 const initialFormData: Omit<StudyLogFormData, 'date'> & { date: Date | string } = {
   date: new Date(),
@@ -180,10 +200,20 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
     };
 
     const handleDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        if (!e.target.value) return;
         const [yearStr, monthStr, dayStr] = e.target.value.split('-');
         const newDate = new Date(parseInt(yearStr), parseInt(monthStr) - 1, parseInt(dayStr));
+        if (isNaN(newDate.getTime())) return;
         newDate.setHours(0, 0, 0, 0);
         setFormData(prev => ({...prev, date: newDate}));
+    };
+
+    const handleSelectReviewPreset = (days: number) => {
+        setFormData(prev => ({
+            ...prev,
+            isReviewScheduled: true,
+            reviewDays: days,
+        }));
     };
 
     const handleSave = () => {
@@ -209,6 +239,17 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
     if (!isOpen) return null;
 
     const selectedCategories = formData.category ? formData.category.split(', ').filter(c => c !== '') : [];
+
+    const totalSessionQuestions = (Number(formData.questionsCorrect) || 0) + (Number(formData.questionsIncorrect) || 0);
+    const suggestedReviewDays: number | null = totalSessionQuestions > 0
+        ? (() => {
+            const pct = ((Number(formData.questionsCorrect) || 0) / totalSessionQuestions) * 100;
+            if (pct < 70) return 1;
+            if (pct < 85) return 7;
+            return 15;
+        })()
+        : null;
+    const validReviewDays = Number(formData.reviewDays) || 0;
 
     const renderCategoryFields = () => {
         const hasTheoryOrLaw = selectedCategories.some(c => c === 'Teoria' || c === 'Leitura de Lei');
@@ -280,15 +321,50 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
 
                     <div className="space-y-3 pt-2">
                          <Checkbox label="Marcar tópico como concluído" name="isTheoryFinished" checked={formData.isTheoryFinished} onChange={handleChange} />
-                         <div className="flex items-center gap-4">
-                            <Checkbox label="Agendar revisão para este estudo" name="isReviewScheduled" checked={formData.isReviewScheduled} onChange={handleChange} />
-                            {formData.isReviewScheduled && (
-                                <div className="flex items-center gap-2">
-                                    <input type="number" name="reviewDays" value={formData.reviewDays} onChange={handleChange} className="w-20 bg-gray-700 border border-gray-600 rounded px-2 py-1 text-center" />
-                                    <span className="text-gray-400">dias</span>
+                         <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <Checkbox label="Agendar revisão para este estudo" name="isReviewScheduled" checked={formData.isReviewScheduled} onChange={handleChange} />
+                                <div className={`flex flex-wrap items-center gap-2 transition-opacity ${formData.isReviewScheduled ? 'opacity-100' : 'opacity-50'}`}>
+                                    <div className="flex items-center gap-1.5">
+                                        {REVIEW_PRESET_DAYS.map((presetDays) => {
+                                            const isSelected = Boolean(formData.isReviewScheduled) && formData.reviewDays === presetDays;
+                                            const isSuggested = suggestedReviewDays === presetDays;
+                                            return (
+                                                <button
+                                                    key={presetDays}
+                                                    type="button"
+                                                    onClick={() => handleSelectReviewPreset(presetDays)}
+                                                    title={isSuggested ? 'Sugerido pelo seu desempenho nesta sessão' : undefined}
+                                                    className={`px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer ${
+                                                        isSelected
+                                                            ? 'bg-emerald-500 text-slate-950 font-semibold'
+                                                            : 'bg-gray-700 hover:bg-gray-600 text-gray-200 font-medium border border-gray-600'
+                                                    } ${isSuggested ? 'ring-1 ring-emerald-400/60' : ''}`}
+                                                >
+                                                    {presetDays}d
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            name="reviewDays"
+                                            value={formData.reviewDays}
+                                            onChange={handleChange}
+                                            className="w-16 bg-gray-700 border border-gray-600 rounded px-2 py-1 text-center text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                        />
+                                        <span className="text-gray-400 text-sm">dias</span>
+                                    </div>
                                 </div>
+                            </div>
+                            {formData.isReviewScheduled && validReviewDays >= 1 && (
+                                <p className="text-xs text-emerald-400 pl-8">
+                                    Data prevista: {formatReviewPreviewDate(formData.date, validReviewDays)}
+                                </p>
                             )}
-                        </div>
+                         </div>
                         {formData.isReviewScheduled && (
                             <div className="flex items-center space-x-3 pl-7">
                                 <input type="checkbox" name="addToBlockPlanning" checked={formData.addToBlockPlanning} onChange={handleChange} className="form-checkbox h-5 w-5 bg-gray-700 border-gray-600 rounded text-emerald-500 focus:ring-emerald-500" />
