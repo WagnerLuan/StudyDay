@@ -1,5 +1,7 @@
 import * as React from 'react';
-import { Discipline, StudyPlan, Topic, HistoryLog, STUDY_CATEGORY_OPTIONS } from '../types';
+import { Bell } from 'lucide-react';
+import { Discipline, StudyPlan, Topic, HistoryLog, Revision, STUDY_CATEGORY_OPTIONS } from '../types';
+import { stripTopicPrefix } from '../src/utils/topicUtils';
 import MultiSelectCategory from './MultiSelectCategory';
 
 export interface StudyLogFormData {
@@ -66,6 +68,56 @@ const formatDateForInput = (date: Date): string => {
     return `${year}-${month}-${day}`;
 };
 
+const parseDateYYYYMMDDLocal = (dateStr?: string | null): Date | null => {
+    if (!dateStr) return null;
+    const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) return null;
+    const year = parseInt(match[1], 10);
+    const month = parseInt(match[2], 10);
+    const day = parseInt(match[3], 10);
+    const date = new Date(year, month - 1, day);
+    if (isNaN(date.getTime())) return null;
+    date.setHours(0, 0, 0, 0);
+    return date;
+};
+
+const parseDateDDMMYYYYLocal = (dateStr?: string | null): Date | null => {
+    if (!dateStr) return null;
+    const parts = dateStr.split('/');
+    if (parts.length !== 3) return null;
+    const day = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10);
+    const year = parseInt(parts[2], 10);
+    const date = new Date(year, month - 1, day);
+    if (isNaN(date.getTime())) return null;
+    date.setHours(0, 0, 0, 0);
+    return date;
+};
+
+const formatDateDDMMYYYY = (date: Date): string => {
+    const dd = String(date.getDate()).padStart(2, '0');
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    const yyyy = date.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+};
+
+const getDayDiffUTC = (targetDate: Date, baseDate: Date): number => {
+    const msPerDay = 1000 * 60 * 60 * 24;
+    const utcTarget = Date.UTC(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
+    const utcBase = Date.UTC(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+    return Math.round((utcTarget - utcBase) / msPerDay);
+};
+
+interface TopicRevisionSummary {
+    statusVariant: 'on-time' | 'late' | 'history';
+    isPending: boolean;
+    rawStatus: Revision['status'];
+    overdueDays: number;
+    lastStudyDate: string | null;
+    scheduledDate: string;
+    intervalDays: number | null;
+}
+
 const parseDisplayTimeToInput = (timeStr: string): string => {
     if (!timeStr || timeStr === '-') return '00:00:00';
     let hours = 0;
@@ -121,9 +173,11 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
     const [formData, setFormData] = React.useState<StudyLogFormData>(initialFormData as StudyLogFormData);
     const [selectedDisciplineId, setSelectedDisciplineId] = React.useState<string | null>(initialDiscipline?.id || null);
     const [selectedTopicId, setSelectedTopicId] = React.useState<string | null>(initialTopic?.id || null);
+    const [isRevisionPopoverOpen, setIsRevisionPopoverOpen] = React.useState(false);
+    const revisionPopoverRef = React.useRef<HTMLDivElement | null>(null);
 
     const availableDisciplines = plan?.disciplines || [];
-    const selectedDiscipline = availableDisciplines.find(d => d.id === selectedDisciplineId);
+    const selectedDiscipline = availableDisciplines.find(d => d.id === selectedDisciplineId) || (initialDiscipline?.id === selectedDisciplineId ? initialDiscipline : undefined);
     const availableTopics = selectedDiscipline?.topicsList || [];
 
     React.useEffect(() => {
@@ -181,6 +235,137 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
             setSelectedTopicId(targetTopic?.id || null);
         }
     }, [selectedDisciplineId, isOpen, initialTopic, logToEdit]);
+
+    React.useEffect(() => {
+        setIsRevisionPopoverOpen(false);
+    }, [isOpen, selectedDisciplineId, selectedTopicId]);
+
+    React.useEffect(() => {
+        if (!isRevisionPopoverOpen) return;
+
+        const handleMouseDown = (event: MouseEvent) => {
+            if (revisionPopoverRef.current && !revisionPopoverRef.current.contains(event.target as Node)) {
+                setIsRevisionPopoverOpen(false);
+            }
+        };
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                event.stopPropagation();
+                setIsRevisionPopoverOpen(false);
+            }
+        };
+
+        document.addEventListener('mousedown', handleMouseDown);
+        document.addEventListener('keydown', handleKeyDown, true);
+        return () => {
+            document.removeEventListener('mousedown', handleMouseDown);
+            document.removeEventListener('keydown', handleKeyDown, true);
+        };
+    }, [isRevisionPopoverOpen]);
+
+    const selectedTopicObj = React.useMemo(() => {
+        if (!selectedTopicId) return undefined;
+        return (
+            availableTopics.find(t => t.id === selectedTopicId) ||
+            (initialTopic && (initialTopic.id === selectedTopicId || initialTopic.name === selectedTopicId)
+                ? initialTopic
+                : undefined)
+        );
+    }, [availableTopics, selectedTopicId, initialTopic]);
+
+    const topicRevisionSummary = React.useMemo<TopicRevisionSummary | null>(() => {
+        if (!selectedDiscipline || !selectedTopicObj) return null;
+
+        const topicName = selectedTopicObj.name;
+        const cleanTopicLower = (selectedTopicObj.cleanName || stripTopicPrefix(topicName)).toLowerCase();
+        const matchesTopic = (candidate?: string | null) => {
+            if (!candidate) return false;
+            if (candidate === topicName) return true;
+            return Boolean(cleanTopicLower && stripTopicPrefix(candidate).toLowerCase() === cleanTopicLower);
+        };
+
+        const matchingRevisions = (selectedDiscipline.revisions || []).filter(r => matchesTopic(r.topicName));
+        if (matchingRevisions.length === 0) return null;
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        const scheduledRevisions = matchingRevisions
+            .filter(r => r.status === 'Programada')
+            .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+        const isPending = scheduledRevisions.length > 0;
+        const targetRevision = isPending
+            ? scheduledRevisions[0]
+            : [...matchingRevisions].sort((a, b) => {
+                  const aKey = a.updatedAt || a.dueDate || '';
+                  const bKey = b.updatedAt || b.dueDate || '';
+                  return bKey.localeCompare(aKey);
+              })[0];
+
+        if (!targetRevision) return null;
+
+        const dueDateObj = parseDateYYYYMMDDLocal(targetRevision.dueDate);
+        let statusVariant: TopicRevisionSummary['statusVariant'] = 'history';
+        let overdueDays = 0;
+
+        if (isPending && dueDateObj) {
+            const diffFromToday = getDayDiffUTC(dueDateObj, today);
+            if (diffFromToday < 0) {
+                statusVariant = 'late';
+                overdueDays = Math.abs(diffFromToday);
+            } else {
+                statusVariant = 'on-time';
+            }
+        }
+
+        const linkedOriginalLog = (selectedDiscipline.historyLogs || []).find(
+            l => l.id === targetRevision.originalLogId
+        );
+        const originalStudyDateObj =
+            parseDateDDMMYYYYLocal(targetRevision.originalLogInfo?.date) ||
+            parseDateYYYYMMDDLocal(linkedOriginalLog?.rawDate) ||
+            parseDateDDMMYYYYLocal(linkedOriginalLog?.date);
+
+        let intervalDays: number | null = null;
+        if (dueDateObj && originalStudyDateObj) {
+            const diff = getDayDiffUTC(dueDateObj, originalStudyDateObj);
+            if (!isNaN(diff) && diff >= 0) {
+                intervalDays = diff;
+            }
+        }
+
+        const matchingLogs = (selectedDiscipline.historyLogs || []).filter(l => matchesTopic(l.topic));
+        const candidateDates: Date[] = [];
+
+        matchingLogs.forEach(log => {
+            const parsed = parseDateYYYYMMDDLocal(log.rawDate) || parseDateDDMMYYYYLocal(log.date);
+            if (parsed) candidateDates.push(parsed);
+        });
+        if (originalStudyDateObj) {
+            candidateDates.push(originalStudyDateObj);
+        }
+        if (selectedTopicObj.status === 'Concluído' && selectedTopicObj.completionDate) {
+            const completionParsed = parseDateYYYYMMDDLocal(selectedTopicObj.completionDate);
+            if (completionParsed) candidateDates.push(completionParsed);
+        }
+
+        const latestStudyDate =
+            candidateDates.length > 0
+                ? candidateDates.sort((a, b) => b.getTime() - a.getTime())[0]
+                : null;
+
+        return {
+            statusVariant,
+            isPending,
+            rawStatus: targetRevision.status,
+            overdueDays,
+            lastStudyDate: latestStudyDate ? formatDateDDMMYYYY(latestStudyDate) : null,
+            scheduledDate: dueDateObj ? formatDateDDMMYYYY(dueDateObj) : targetRevision.dueDate,
+            intervalDays,
+        };
+    }, [selectedDiscipline, selectedTopicObj]);
 
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
@@ -279,7 +464,88 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
     return (
         <div className="fixed inset-0 bg-black bg-opacity-75 flex justify-center items-center z-50 p-4" onClick={onClose}>
             <div className="bg-gray-800 rounded-xl shadow-2xl p-8 w-full max-w-2xl text-white transform transition-all max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
-                <h2 className="text-2xl font-bold text-center mb-6">{logToEdit ? 'Editar Registro' : 'Registrar Estudo'}</h2>
+                <div className="relative flex items-center justify-center mb-6 z-30">
+                    <h2 className="text-2xl font-bold text-center">{logToEdit ? 'Editar Registro' : 'Registrar Estudo'}</h2>
+
+                    {topicRevisionSummary && (
+                        <div ref={revisionPopoverRef} className="absolute right-0 top-1/2 -translate-y-1/2">
+                            <button
+                                type="button"
+                                onClick={() => setIsRevisionPopoverOpen(prev => !prev)}
+                                aria-expanded={isRevisionPopoverOpen}
+                                aria-label={
+                                    topicRevisionSummary.statusVariant === 'late'
+                                        ? 'Ver detalhes da revisão atrasada'
+                                        : 'Ver detalhes da revisão do tópico'
+                                }
+                                title={
+                                    topicRevisionSummary.statusVariant === 'late'
+                                        ? 'Revisão atrasada — clique para detalhes'
+                                        : topicRevisionSummary.statusVariant === 'on-time'
+                                            ? 'Revisão programada — clique para detalhes'
+                                            : 'Histórico de revisão — clique para detalhes'
+                                }
+                                className={`relative inline-flex items-center justify-center p-2 rounded-lg border transition-colors cursor-pointer ${
+                                    topicRevisionSummary.statusVariant === 'late'
+                                        ? 'text-rose-400 bg-rose-500/10 border-rose-500/30 hover:bg-rose-500/20'
+                                        : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30 hover:bg-emerald-500/20'
+                                }`}
+                            >
+                                <Bell className="w-4 h-4" />
+                                <span
+                                    className={`absolute top-1 right-1 w-2 h-2 rounded-full ${
+                                        topicRevisionSummary.statusVariant === 'late'
+                                            ? 'bg-rose-400 animate-pulse'
+                                            : 'bg-emerald-400'
+                                    }`}
+                                />
+                            </button>
+
+                            {isRevisionPopoverOpen && (
+                                <div
+                                    role="dialog"
+                                    aria-label="Detalhes da revisão do tópico"
+                                    className="absolute right-0 top-full mt-2 z-50 min-w-[280px] max-w-[340px] w-max bg-slate-900 border border-slate-700 rounded-lg shadow-2xl p-3.5 text-xs text-slate-200 space-y-2.5"
+                                >
+                                    <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-800">
+                                        <span className="font-semibold text-slate-100">Revisão do Tópico</span>
+                                        {topicRevisionSummary.statusVariant === 'late' ? (
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/15 text-rose-400 border border-rose-500/30 whitespace-nowrap">
+                                                Atrasada há {topicRevisionSummary.overdueDays} {topicRevisionSummary.overdueDays === 1 ? 'dia' : 'dias'}
+                                            </span>
+                                        ) : topicRevisionSummary.statusVariant === 'on-time' ? (
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
+                                                No prazo
+                                            </span>
+                                        ) : (
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
+                                                {topicRevisionSummary.rawStatus}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between gap-3">
+                                            <span className="text-slate-400">Último estudo registrado:</span>
+                                            <span className="font-medium text-slate-100 tabular-nums whitespace-nowrap">
+                                                {topicRevisionSummary.lastStudyDate || '-'}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between gap-3">
+                                            <span className="text-slate-400">
+                                                {topicRevisionSummary.isPending ? 'Revisão programada:' : 'Última revisão:'}
+                                            </span>
+                                            <span className="font-medium text-slate-100 tabular-nums text-right whitespace-nowrap">
+                                                {topicRevisionSummary.intervalDays !== null
+                                                    ? `${topicRevisionSummary.intervalDays} ${topicRevisionSummary.intervalDays === 1 ? 'dia' : 'dias'} (${topicRevisionSummary.scheduledDate})`
+                                                    : topicRevisionSummary.scheduledDate}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
                 
                 <div className="overflow-y-auto pr-4 space-y-4 custom-scrollbar">
                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -359,10 +625,19 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
                                     </div>
                                 </div>
                             </div>
-                            {formData.isReviewScheduled && validReviewDays >= 1 && (
-                                <p className="text-xs text-emerald-400 pl-8">
-                                    Data prevista: {formatReviewPreviewDate(formData.date, validReviewDays)}
-                                </p>
+                            {((formData.isReviewScheduled && validReviewDays >= 1) || (topicRevisionSummary?.intervalDays !== null && topicRevisionSummary?.intervalDays !== undefined)) && (
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-8">
+                                    {topicRevisionSummary?.intervalDays !== null && topicRevisionSummary?.intervalDays !== undefined && (
+                                        <p className="text-xs text-slate-400">
+                                            Intervalo anterior: <span className="text-slate-300 font-medium">{topicRevisionSummary.intervalDays}d</span>
+                                        </p>
+                                    )}
+                                    {formData.isReviewScheduled && validReviewDays >= 1 && (
+                                        <p className="text-xs text-emerald-400">
+                                            Data prevista: {formatReviewPreviewDate(formData.date, validReviewDays)}
+                                        </p>
+                                    )}
+                                </div>
                             )}
                          </div>
                         {formData.isReviewScheduled && (
