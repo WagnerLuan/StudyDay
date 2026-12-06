@@ -137,25 +137,7 @@ const FloatingTimer: React.FC<FloatingTimerProps> = ({
     } : {};
 
     if (isMinimized) {
-        return (
-            <button
-                ref={buttonRef}
-                onClick={(e) => {
-                    // Só alterna se não foi um arraste
-                    if (!hasMoved.current) {
-                        onToggleMinimize();
-                    }
-                }}
-                onMouseDown={(e) => handleStart(e.clientX, e.clientY, e.target as HTMLElement)}
-                onTouchStart={(e) => handleStart(e.touches[0].clientX, e.touches[0].clientY, e.target as HTMLElement)}
-                style={commonStyles}
-                className={`fixed bottom-6 right-6 bg-emerald-500 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-2xl z-50 border-2 border-white/20 transition-transform hover:scale-110 ${!isDragging ? 'animate-bounce-slow' : ''}`}
-                title="Expandir Cronômetro"
-            >
-                <ClockIcon className="w-7 h-7" />
-                <span className="absolute -top-1 -right-1 bg-red-500 w-4 h-4 rounded-full border-2 border-white"></span>
-            </button>
-        );
+        return null;
     }
 
     return (

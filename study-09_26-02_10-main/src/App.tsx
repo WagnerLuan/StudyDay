@@ -10,14 +10,15 @@ import CreatePlanModal from '../components/CreatePlanModal';
 import AddDisciplineModal from '../components/AddDisciplineModal';
 import DeleteConfirmationModal from '../components/DeleteConfirmationModal';
 import StudyLogModal, { StudyLogFormData } from '../components/StudyLogModal';
-import { MenuIcon, XIcon, ClockIcon } from '../constants';
+import { MenuIcon, XIcon } from '../constants';
 import { Discipline, StudyPlan, Topic, HistoryLog, StudySession, Revision, GeneratedCycle, SubjectWeight, WeeklyPlanningData, StudyBlock, Simulado, Exam, Deck, Flashcard, UserStudyStreak, StructuredTopicItem } from '../types';
 import DisciplinesPage from '../components/DisciplinesPage';
 import EditalPage from '../components/EditalPage';
 import PlanejamentoPage from '../components/PlanejamentoPage';
 import BlockPlanningPage from '../components/BlockPlanningPage';
 import StudyTimerModal from '../components/StudyTimerModal';
-import FloatingTimer from '../components/FloatingTimer'; 
+import FloatingTimer from '../components/FloatingTimer';
+import StudySessionTopPill from '../components/StudySessionTopPill';
 import { useTimer } from './hooks/useTimer'; 
 import { GoogleGenAI, Type } from "@google/genai";
 import HistoryPage from '../components/HistoryPage';
@@ -1636,9 +1637,17 @@ const App: React.FC = () => {
       {isAuthenticated && <Sidebar isOpen={isSidebarOpen} setIsOpen={setSidebarOpen} currentPage={currentPage} setCurrentPage={(page) => { if (page !== "edital") { setTargetDisciplineForEdital(null); try { window.history.pushState(null, "", window.location.pathname); } catch (e) {} } else if (currentPage !== "edital") { setTargetDisciplineForEdital(null); } setCurrentPage(page); }} onOpenTimer={() => setTimerModalOpen(true)} onLogout={handleLogout} />}
       <main className={`flex-1 ${isAuthenticated ? 'lg:ml-20' : ''}`}>
         {isAuthenticated && (
-          <div className="lg:hidden flex items-center p-4 bg-gray-900 shadow-md sticky top-0 z-20">
-            <button onClick={() => setSidebarOpen(!isSidebarOpen)} className="p-3 rounded-lg bg-gray-700 text-gray-300"><MenuIcon className="w-6 h-6" /></button>
-            <h1 className="text-xl font-bold text-white ml-4">StudyDay</h1>
+          <div className="sticky top-0 z-20 flex items-center justify-between lg:justify-end px-4 sm:px-6 lg:px-8 py-2.5 bg-gray-900/95 backdrop-blur-sm border-b border-gray-800/70">
+            <div className="flex items-center lg:hidden">
+              <button onClick={() => setSidebarOpen(!isSidebarOpen)} className="p-2.5 rounded-lg bg-gray-700 text-gray-300"><MenuIcon className="w-5 h-5" /></button>
+              <h1 className="text-xl font-bold text-white ml-3">StudyDay</h1>
+            </div>
+            <StudySessionTopPill
+              displayTime={displayTime}
+              isActive={timerState.isActive}
+              isPaused={timerState.isPaused}
+              onClick={() => setTimerModalOpen(true)}
+            />
           </div>
         )}
         <div className={isAuthenticated ? 'p-4 sm:p-6 lg:p-8' : ''}>{renderPage()}</div>
@@ -1664,8 +1673,6 @@ const App: React.FC = () => {
             cards={allFlashcards.filter(c => c.deck_id === activeReviewDeck?.id && (c.proxima_revisao ? new Date(c.proxima_revisao) <= new Date() : true))} 
             onUpdateCardStatus={handleUpdateFlashcardStatus} 
           />
-
-          <button onClick={() => setTimerModalOpen(true)} className="fixed bottom-8 right-8 bg-emerald-500 text-white w-16 h-16 rounded-full flex items-center justify-center shadow-lg z-30"><ClockIcon className="w-8 h-8" /></button>
         </>
       )}
     </div>
