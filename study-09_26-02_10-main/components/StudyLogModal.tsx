@@ -585,7 +585,7 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
                     <Input label="Material Utilizado (Opcional)" type="text" name="material" value={formData.material} onChange={handleChange} placeholder="Ex: PDF do GranCursos, Videoaula..." />
                     <textarea name="comments" value={formData.comments} onChange={handleChange} placeholder="Adicionar comentários (opcional)..." className="w-full bg-gray-700 border border-gray-600 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-emerald-500 placeholder-gray-500 h-24 resize-none"></textarea>
 
-                    <div className="space-y-3 pt-2">
+                    <div className="space-y-3 pl-2 py-1">
                          <Checkbox label="Marcar tópico como concluído" name="isTheoryFinished" checked={formData.isTheoryFinished} onChange={handleChange} />
                          <div className="space-y-1.5">
                             <div className="flex flex-wrap items-center justify-between gap-3">
