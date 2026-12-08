@@ -211,7 +211,23 @@ const App: React.FC = () => {
   const [isLogDeleteModalOpen, setLogDeleteModalOpen] = React.useState(false);
   const [logToDelete, setLogToDelete] = React.useState<{planId: string, disciplineId: string, logId: string} | null>(null);
   const [isTimerModalOpen, setTimerModalOpen] = React.useState(false);
-  const { state: timerState, displayTime, startTimer, pauseTimer, resumeTimer, resetTimer, stopTimer, setContext, setMinimized, setMode } = useTimer();
+  const {
+    state: timerState,
+    displayTime,
+    startTimer,
+    pauseTimer,
+    resumeTimer,
+    resetTimer,
+    stopTimer,
+    setContext,
+    setMinimized,
+    setMode,
+    dismissAlarm,
+    toggleMute,
+    setAlarmEnabled,
+    setStopwatchGoalSeconds,
+    setTimerDuration,
+  } = useTimer();
   const [isViewLogModalOpen, setViewLogModalOpen] = React.useState(false);
   const [logToView, setLogToView] = React.useState<(HistoryLog & { disciplineName: string; disciplineColor: string }) | null>(null);
   const [allCycles, setAllCycles] = React.useState<GeneratedCycle[]>([]);
@@ -1660,7 +1676,25 @@ const App: React.FC = () => {
           <DeleteConfirmationModal isOpen={isDisciplineDeleteModalOpen} onClose={() => setDisciplineDeleteModalOpen(false)} onConfirm={() => handleConfirmDeleteDiscipline()} itemType="disciplina" />
           <DeleteConfirmationModal isOpen={isLogDeleteModalOpen} onClose={() => setLogDeleteModalOpen(false)} onConfirm={() => handleConfirmDeleteLog()} itemType="registro" />
           {logModalContext && <StudyLogModal isOpen={isLogModalOpen} onClose={() => setLogModalOpen(false)} onSave={handleSaveHistoryLog} plan={logModalContext.plan} discipline={logModalContext.discipline} topic={logModalContext.topic} logToEdit={logModalContext.logToEdit} initialStudyTime={logModalContext.initialStudyTime} initialCategory={logModalContext.initialCategory} revisionId={logModalContext.revisionId} completionDate={logModalContext.completionDate} />}
-          <StudyTimerModal isOpen={isTimerModalOpen} onClose={() => setTimerModalOpen(false)} displayTime={displayTime} timerState={timerState} plans={plans} onStart={startTimer} onPause={pauseTimer} onResume={resumeTimer} onReset={resetTimer} onLog={(t, did, tid, pid, rid) => handleSaveHistoryLog({ logData: { date: new Date(), category: 'Teoria', studyTime: t, isTheoryFinished: false, questionsCorrect: 0, questionsIncorrect: 0, countInPlan: true }, disciplineId: did, topicId: tid })} onUpdateContext={setContext} onSetMode={setMode} />
+          <StudyTimerModal
+            isOpen={isTimerModalOpen}
+            onClose={() => setTimerModalOpen(false)}
+            displayTime={displayTime}
+            timerState={timerState}
+            plans={plans}
+            onStart={startTimer}
+            onPause={pauseTimer}
+            onResume={resumeTimer}
+            onReset={resetTimer}
+            onLog={(t, did, tid, pid, rid) => handleSaveHistoryLog({ logData: { date: new Date(), category: 'Teoria', studyTime: t, isTheoryFinished: false, questionsCorrect: 0, questionsIncorrect: 0, countInPlan: true }, disciplineId: did, topicId: tid })}
+            onUpdateContext={setContext}
+            onSetMode={setMode}
+            onDismissAlarm={dismissAlarm}
+            onToggleMute={toggleMute}
+            onSetAlarmEnabled={setAlarmEnabled}
+            onSetStopwatchGoalSeconds={setStopwatchGoalSeconds}
+            onSetTimerDuration={setTimerDuration}
+          />
           <FloatingTimer displayTime={displayTime} isActive={timerState.isActive && !isTimerModalOpen} isPaused={timerState.isPaused} isMinimized={timerState.isMinimized} disciplineName={plans.flatMap(p => p.disciplines).find(d => d.id === timerState.context.disciplineId)?.name || ''} onPause={pauseTimer} onResume={resumeTimer} onStop={() => { const { finalTime, context } = stopTimer(); if (context.disciplineId && context.topicId && context.planId) handleSaveHistoryLog({ logData: { date: new Date(), category: 'Teoria', studyTime: `${Math.floor(finalTime/3600)}:${Math.floor((finalTime%3600)/60)}:${finalTime%60}`, isTheoryFinished: false, questionsCorrect: 0, questionsIncorrect: 0, countInPlan: true }, disciplineId: context.disciplineId, topicId: context.topicId }); }} onExpand={() => setTimerModalOpen(true)} onToggleMinimize={() => setMinimized(!timerState.isMinimized)} />
           {planIdToEditCycle && <EditCycleSessionsModal isOpen={isEditCycleSessionsModalOpen} onClose={() => setIsEditCycleSessionsModalOpen(false)} onSave={handleSaveEditedCycleSessions} cycle={allCycles.find(c => c.planId === planIdToEditCycle)!} plans={plans} />}
           <ViewHistoryLogModal isOpen={isViewLogModalOpen} onClose={() => setViewLogModalOpen(false)} log={logToView} />
