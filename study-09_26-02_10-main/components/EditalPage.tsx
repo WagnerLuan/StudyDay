@@ -106,7 +106,10 @@ const TopicsTable: React.FC<{
     sortOrder: 'asc' | 'desc' | 'original';
     onToggleSort: () => void;
     searchActive?: boolean;
-}> = ({ topics, onUpdateTopic, onAddLog, plans, sortOrder, onToggleSort, searchActive = false }) => {
+    targetTopicId?: string | null;
+    highlightedTopicId?: string | null;
+    onTopicFocused?: (topicId: string) => void;
+}> = ({ topics, onUpdateTopic, onAddLog, plans, sortOrder, onToggleSort, searchActive = false, targetTopicId, highlightedTopicId, onTopicFocused }) => {
     
     const [editingTopicIdForLink, setEditingTopicIdForLink] = React.useState<string | null>(null);
     const [linkInput, setLinkInput] = React.useState('');
@@ -205,6 +208,38 @@ const TopicsTable: React.FC<{
         }
         prevSearchActiveRef.current = Boolean(searchActive);
     }, [searchActive, groupedTopics]);
+
+    React.useEffect(() => {
+        if (!targetTopicId) return;
+
+        const parentWithTargetSub = groupedTopics.find(g =>
+            g.subtopics.some(sub => sub.id === targetTopicId)
+        );
+        if (parentWithTargetSub && !expandedParentIds.has(parentWithTargetSub.parent.id)) {
+            setExpandedParentIds(prev => {
+                const next = new Set(prev);
+                next.add(parentWithTargetSub.parent.id);
+                return next;
+            });
+            return;
+        }
+
+        const hasTargetInTable = groupedTopics.some(
+            g => g.parent.id === targetTopicId || g.subtopics.some(s => s.id === targetTopicId)
+        );
+        if (!hasTargetInTable) return;
+
+        const scrollTimer = setTimeout(() => {
+            if (typeof document === 'undefined') return;
+            const el = document.getElementById(`edital-topic-${targetTopicId}`);
+            if (el && typeof el.scrollIntoView === 'function') {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                onTopicFocused?.(targetTopicId);
+            }
+        }, 120);
+
+        return () => clearTimeout(scrollTimer);
+    }, [targetTopicId, groupedTopics, expandedParentIds, onTopicFocused]);
 
     const renderColumnsForItem = (
         item: AggregatedTopic,
@@ -429,11 +464,15 @@ const TopicsTable: React.FC<{
                         const completedSubs = subtopics.filter(s => s.status === 'Concluído').length;
 
                         if (isStandaloneSubtopic) {
+                            const isHighlighted = highlightedTopicId === parent.id;
                             return (
                                 <div
                                     key={parent.id}
-                                    className={`w-full rounded-xl border mb-2.5 overflow-visible transition-colors ${
-                                        parent.status === 'Concluído'
+                                    id={`edital-topic-${parent.id}`}
+                                    className={`w-full rounded-xl border mb-2.5 overflow-visible transition-all duration-500 ${
+                                        isHighlighted
+                                            ? 'ring-2 ring-emerald-400/90 border-emerald-400 bg-emerald-500/15 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
+                                            : parent.status === 'Concluído'
                                             ? 'border-emerald-500/40 bg-emerald-900/25'
                                             : 'border-slate-700/70 bg-slate-800/40'
                                     }`}
@@ -445,19 +484,27 @@ const TopicsTable: React.FC<{
                             );
                         }
 
+                        const isParentHighlighted = highlightedTopicId === parent.id;
                         return (
                             <div
                                 key={parent.id}
-                                className={`w-full rounded-xl border mb-2.5 overflow-visible transition-colors ${
-                                    parent.status === 'Concluído'
+                                className={`w-full rounded-xl border mb-2.5 overflow-visible transition-all duration-500 ${
+                                    isParentHighlighted && !hasChildren
+                                        ? 'ring-2 ring-emerald-400/90 border-emerald-400 bg-emerald-500/15 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
+                                        : parent.status === 'Concluído'
                                         ? 'border-emerald-500/40 bg-emerald-900/25'
                                         : 'border-slate-700/70 bg-slate-800/40'
                                 }`}
                             >
                                 <div
+                                    id={`edital-topic-${parent.id}`}
                                     onClick={hasChildren ? () => toggleParentExpand(parent.id) : undefined}
-                                    className={`px-4 py-3 text-sm ${TOPICS_GRID_COLS} ${
-                                        hasChildren ? 'cursor-pointer hover:bg-slate-800/60 rounded-xl transition-colors' : ''
+                                    className={`px-4 py-3 text-sm transition-all duration-500 ${TOPICS_GRID_COLS} ${
+                                        hasChildren ? 'cursor-pointer hover:bg-slate-800/60 rounded-xl' : ''
+                                    } ${
+                                        isParentHighlighted && hasChildren
+                                            ? 'ring-2 ring-emerald-400/90 bg-emerald-500/15 rounded-xl'
+                                            : ''
                                     }`}
                                 >
                                     {renderColumnsForItem(parent, {
@@ -471,20 +518,26 @@ const TopicsTable: React.FC<{
 
                                 {hasChildren && isParentExpanded && (
                                     <div className="pt-1 pb-2 border-t border-slate-700/50">
-                                        {subtopics.map((sub) => (
-                                            <div
-                                                key={sub.id}
-                                                className={`rounded-lg border mb-2 mx-3 overflow-visible transition-colors ${
-                                                    sub.status === 'Concluído'
-                                                        ? 'border-emerald-500/40 bg-emerald-900/25'
-                                                        : 'border-slate-700/60 bg-slate-900/50 hover:bg-slate-900/70'
-                                                }`}
-                                            >
-                                                <div className={`pl-3 pr-[3px] py-2.5 text-sm ${TOPICS_GRID_COLS}`}>
-                                                    {renderColumnsForItem(sub, { isSubCard: true })}
+                                        {subtopics.map((sub) => {
+                                            const isSubHighlighted = highlightedTopicId === sub.id;
+                                            return (
+                                                <div
+                                                    key={sub.id}
+                                                    id={`edital-topic-${sub.id}`}
+                                                    className={`rounded-lg border mb-2 mx-3 overflow-visible transition-all duration-500 ${
+                                                        isSubHighlighted
+                                                            ? 'ring-2 ring-emerald-400/90 border-emerald-400 bg-emerald-500/15 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
+                                                            : sub.status === 'Concluído'
+                                                            ? 'border-emerald-500/40 bg-emerald-900/25'
+                                                            : 'border-slate-700/60 bg-slate-900/50 hover:bg-slate-900/70'
+                                                    }`}
+                                                >
+                                                    <div className={`pl-3 pr-[3px] py-2.5 text-sm ${TOPICS_GRID_COLS}`}>
+                                                        {renderColumnsForItem(sub, { isSubCard: true })}
+                                                    </div>
                                                 </div>
-                                            </div>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
                                 )}
                             </div>
@@ -505,10 +558,18 @@ const DisciplineRow: React.FC<{
     sortOrder: 'asc' | 'desc' | 'original';
     onToggleSort: () => void;
     targetDisciplineId?: string | null;
+    targetTopicId?: string | null;
+    highlightedTopicId?: string | null;
+    onTopicFocused?: (topicId: string) => void;
     searchActive?: boolean;
-}> = ({ discipline, onUpdateTopic, onAddLog, plans, sortOrder, onToggleSort, targetDisciplineId, searchActive = false }) => {
+}> = ({ discipline, onUpdateTopic, onAddLog, plans, sortOrder, onToggleSort, targetDisciplineId, targetTopicId, highlightedTopicId, onTopicFocused, searchActive = false }) => {
     const rowRef = React.useRef<HTMLDivElement>(null);
+    const hasTargetTopic = React.useMemo(() => {
+        if (!targetTopicId) return false;
+        return discipline.topics.some(t => t.id === targetTopicId);
+    }, [targetTopicId, discipline.topics]);
     const isTarget = React.useMemo(() => {
+        if (hasTargetTopic) return true;
         if (!targetDisciplineId || typeof targetDisciplineId !== 'string') return false;
         const normTarget = targetDisciplineId.toLowerCase().trim();
         if (!normTarget) return false;
@@ -517,8 +578,8 @@ const DisciplineRow: React.FC<{
         );
         const matchesName = discipline.name && discipline.name.toLowerCase().trim() === normTarget;
         return matchesOriginalId || matchesName;
-    }, [targetDisciplineId, discipline]);
-    const [isExpanded, setIsExpanded] = React.useState(() => Boolean(searchActive));
+    }, [targetDisciplineId, discipline, hasTargetTopic]);
+    const [isExpanded, setIsExpanded] = React.useState(() => Boolean(searchActive || isTarget));
     const prevSearchActiveRef = React.useRef(Boolean(searchActive));
 
     React.useEffect(() => {
@@ -533,14 +594,16 @@ const DisciplineRow: React.FC<{
     React.useEffect(() => {
         if (isTarget) {
             setIsExpanded(true);
-            const timer = setTimeout(() => {
-                if (rowRef.current && typeof rowRef.current.scrollIntoView === 'function') {
-                    rowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }
-            }, 300);
-            return () => clearTimeout(timer);
+            if (!targetTopicId) {
+                const timer = setTimeout(() => {
+                    if (rowRef.current && typeof rowRef.current.scrollIntoView === 'function') {
+                        rowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                }, 300);
+                return () => clearTimeout(timer);
+            }
         }
-    }, [isTarget]);
+    }, [isTarget, targetTopicId]);
 
     const primaryDiscId = discipline.originalDisciplines[0]?.disciplineId || discipline.name.replace(/\s+/g, '-').toLowerCase();
     const discPerf = getPerformanceStyle(discipline.accuracy, discipline.totalQuestions, 'soft');
@@ -549,7 +612,7 @@ const DisciplineRow: React.FC<{
             ref={rowRef} 
             id={`disciplina-${primaryDiscId}`}
             className={`bg-gray-800 rounded-lg overflow-visible border-2 transition-all ${
-                isTarget ? 'ring-2 ring-emerald-400 border-emerald-500/50 ' : ''
+                isTarget && !targetTopicId ? 'ring-2 ring-emerald-400 border-emerald-500/50 ' : ''
             }${
                 discipline.revisionStatus === 'late' ? 'border-red-500/20 shadow-[0_0_15px_rgba(239,68,68,0.05)]' : 'border-transparent'
             }`}>
@@ -598,6 +661,9 @@ const DisciplineRow: React.FC<{
                     sortOrder={sortOrder}
                     onToggleSort={onToggleSort}
                     searchActive={searchActive}
+                    targetTopicId={targetTopicId}
+                    highlightedTopicId={highlightedTopicId}
+                    onTopicFocused={onTopicFocused}
                 />
             )}
         </div>
@@ -612,46 +678,101 @@ interface EditalPageProps {
     selectedFilterPlanIds: string[];
     onSelectPlans: (planIds: string[]) => void;
     targetDisciplineId?: string | null;
+    targetTopicId?: string | null;
+    onClearTargetParams?: () => void;
 }
 
-const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog, onGenericAddLog, selectedFilterPlanIds, onSelectPlans, targetDisciplineId }) => {
+const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog, onGenericAddLog, selectedFilterPlanIds, onSelectPlans, targetDisciplineId, targetTopicId, onClearTargetParams }) => {
     const [activeTargetDiscipline, setActiveTargetDiscipline] = React.useState<string | null>(targetDisciplineId || null);
+    const [activeTargetTopic, setActiveTargetTopic] = React.useState<string | null>(targetTopicId || null);
+    const [highlightedTopicId, setHighlightedTopicId] = React.useState<string | null>(null);
+    const highlightTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const [incidenceFilter, setIncidenceFilter] = React.useState<TopicIncidence | 'Todas'>('Todas');
+    const [weightFilter, setWeightFilter] = React.useState<number | 'Todas'>('Todas');
+    const [disciplineSortOrder, setDisciplineSortOrder] = React.useState<'name' | 'weightDesc'>('name');
+    const [sortOrder, setSortOrder] = React.useState<'asc' | 'desc' | 'original'>('original');
+    const [searchQuery, setSearchQuery] = React.useState('');
 
     React.useEffect(() => {
-        if (targetDisciplineId) {
-            setActiveTargetDiscipline(targetDisciplineId);
-            return;
-        }
+        let nextDisc: string | null = targetDisciplineId || null;
+        let nextTopic: string | null = targetTopicId || null;
+        let nextPlan: string | null = null;
+
         if (typeof window !== 'undefined' && window.location) {
             try {
                 const search = window.location.search;
                 if (search) {
                     const urlParams = new URLSearchParams(search);
+                    const queryPlan = urlParams.get('planoId');
                     const queryDisc = urlParams.get('disciplinaId') || urlParams.get('disciplina');
-                    if (queryDisc && queryDisc.trim()) {
-                        setActiveTargetDiscipline(queryDisc.trim());
-                        return;
+                    const queryTopic = urlParams.get('topicoId') || urlParams.get('topico');
+                    if (queryPlan && queryPlan.trim()) {
+                        nextPlan = queryPlan.trim();
+                    }
+                    if (!nextDisc && queryDisc && queryDisc.trim()) {
+                        nextDisc = queryDisc.trim();
+                    }
+                    if (!nextTopic && queryTopic && queryTopic.trim()) {
+                        nextTopic = queryTopic.trim();
                     }
                 }
                 const hash = window.location.hash;
-                if (hash && hash.startsWith('#disciplina-')) {
+                if (!nextDisc && hash && hash.startsWith('#disciplina-')) {
                     const hashDisc = hash.replace('#disciplina-', '').trim();
                     if (hashDisc) {
-                        setActiveTargetDiscipline(hashDisc);
-                        return;
+                        nextDisc = hashDisc;
                     }
                 }
             } catch (err) {
                 console.warn('Erro ao processar parâmetros de busca do edital:', err);
             }
         }
+
+        if (nextPlan && !selectedFilterPlanIds.includes('all') && !selectedFilterPlanIds.includes(nextPlan)) {
+            onSelectPlans([nextPlan]);
+        }
+
+        if (nextTopic) {
+            setIncidenceFilter('Todas');
+            setWeightFilter('Todas');
+            setSearchQuery('');
+        }
+
+        setActiveTargetDiscipline(nextDisc);
+        setActiveTargetTopic(nextTopic);
+    }, [targetDisciplineId, targetTopicId, selectedFilterPlanIds, onSelectPlans]);
+
+    const handleTopicFocused = React.useCallback((topicId: string) => {
+        setHighlightedTopicId(topicId);
+        setActiveTargetTopic(null);
         setActiveTargetDiscipline(null);
-    }, [targetDisciplineId]);
-    const [incidenceFilter, setIncidenceFilter] = React.useState<TopicIncidence | 'Todas'>('Todas');
-    const [weightFilter, setWeightFilter] = React.useState<number | 'Todas'>('Todas');
-    const [disciplineSortOrder, setDisciplineSortOrder] = React.useState<'name' | 'weightDesc'>('name');
-    const [sortOrder, setSortOrder] = React.useState<'asc' | 'desc' | 'original'>('original');
-    const [searchQuery, setSearchQuery] = React.useState('');
+        onClearTargetParams?.();
+
+        if (typeof window !== 'undefined' && window.history?.replaceState) {
+            try {
+                window.history.replaceState(null, '', window.location.pathname);
+            } catch {
+                // Ignorar erro de history API
+            }
+        }
+
+        if (highlightTimeoutRef.current) {
+            clearTimeout(highlightTimeoutRef.current);
+        }
+        highlightTimeoutRef.current = setTimeout(() => {
+            setHighlightedTopicId(null);
+            highlightTimeoutRef.current = null;
+        }, 2500);
+    }, [onClearTargetParams]);
+
+    React.useEffect(() => {
+        return () => {
+            if (highlightTimeoutRef.current) {
+                clearTimeout(highlightTimeoutRef.current);
+            }
+        };
+    }, []);
 
     const handleToggleSort = () => {
         setSortOrder(prev => {
@@ -1149,6 +1270,9 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                             sortOrder={sortOrder}
                             onToggleSort={handleToggleSort}
                             targetDisciplineId={activeTargetDiscipline}
+                            targetTopicId={activeTargetTopic}
+                            highlightedTopicId={highlightedTopicId}
+                            onTopicFocused={handleTopicFocused}
                             searchActive={isSearchActive}
                         />
                     ))}

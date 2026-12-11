@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { ExternalLink } from 'lucide-react';
 import { StudyPlan, Discipline, HistoryLog } from '../types';
 import { PlusCircleIcon, FilterIcon, EditIcon, TrashIcon, EyeIcon } from '../constants';
+import { stripTopicPrefix } from '../src/utils/topicUtils';
 import AdvancedFilterModal, { Filters } from './AdvancedFilterModal';
 import PlanFilter from './PlanFilter';
 
@@ -17,6 +19,7 @@ interface HistoryPageProps {
     onEditLogRequest: (plan: StudyPlan, discipline: Discipline, log: HistoryLog) => void;
     onDeleteLogRequest: (planId: string, disciplineId: string, logId: string) => void;
     onViewLogRequest: (log: AugmentedLog) => void;
+    onViewTopicInEdital: (planId: string, disciplineId: string, topicId: string) => void;
     selectedFilterPlanIds: string[];
     onSelectPlans: (planIds: string[]) => void;
 }
@@ -58,7 +61,7 @@ const initialFilters: Filters = {
     topicName: '',
 };
 
-const HistoryPage: React.FC<HistoryPageProps> = ({ plans, onAddLogRequest, onEditLogRequest, onDeleteLogRequest, onViewLogRequest, selectedFilterPlanIds, onSelectPlans }) => {
+const HistoryPage: React.FC<HistoryPageProps> = ({ plans, onAddLogRequest, onEditLogRequest, onDeleteLogRequest, onViewLogRequest, onViewTopicInEdital, selectedFilterPlanIds, onSelectPlans }) => {
     const [isFilterModalOpen, setIsFilterModalOpen] = React.useState(false);
     const [activeFilters, setActiveFilters] = React.useState<Filters>(initialFilters);
 
@@ -139,6 +142,19 @@ const HistoryPage: React.FC<HistoryPageProps> = ({ plans, onAddLogRequest, onEdi
             return d2 - d1;
         });
     }, [filteredLogs]);
+
+    const resolveEditalTopicId = React.useCallback((log: AugmentedLog): string | null => {
+        const plan = plans.find(p => p.id === log.planId);
+        const discipline = plan?.disciplines.find(d => d.id === log.disciplineId);
+        if (!discipline?.topicsList?.length || !log.topic) return null;
+
+        const cleanLogLower = stripTopicPrefix(log.topic).toLowerCase();
+        const matched = discipline.topicsList.find(t =>
+            t.name === log.topic ||
+            (cleanLogLower && (t.cleanName || stripTopicPrefix(t.name)).toLowerCase() === cleanLogLower)
+        );
+        return matched?.id || null;
+    }, [plans]);
 
     const handleEdit = (log: AugmentedLog) => {
         const plan = plans.find(p => p.id === log.planId);
@@ -231,6 +247,7 @@ const HistoryPage: React.FC<HistoryPageProps> = ({ plans, onAddLogRequest, onEdi
                                                 const correct = Number(log.correct) || 0;
                                                 const incorrect = Number(log.incorrect) || 0;
                                                 const totalQuestions = correct + incorrect;
+                                                const linkedTopicId = resolveEditalTopicId(log);
                                                 return (
                                                     <tr key={log.id}>
                                                         <td className="p-4 align-top">
@@ -252,7 +269,21 @@ const HistoryPage: React.FC<HistoryPageProps> = ({ plans, onAddLogRequest, onEdi
                                                             {renderCategoryBadges(log.category)}
                                                         </td>
                                                         <td className="p-4 align-middle text-right">
-                                                            <div className="flex justify-end gap-1">
+                                                            <div className="flex justify-end items-center gap-1">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => linkedTopicId && onViewTopicInEdital(log.planId, log.disciplineId, linkedTopicId)}
+                                                                    disabled={!linkedTopicId}
+                                                                    title={linkedTopicId ? 'Ir para o tópico no Edital' : 'Tópico não vinculado ao Edital'}
+                                                                    aria-label={linkedTopicId ? 'Ir para o tópico no Edital' : 'Tópico não vinculado ao Edital'}
+                                                                    className={`p-2 transition-colors flex items-center justify-center ${
+                                                                        linkedTopicId
+                                                                            ? 'text-slate-400 hover:text-emerald-400 cursor-pointer'
+                                                                            : 'text-slate-400 opacity-40 cursor-not-allowed'
+                                                                    }`}
+                                                                >
+                                                                    <ExternalLink className="w-4 h-4" />
+                                                                </button>
                                                                 <button onClick={() => onViewLogRequest(log)} className="text-emerald-400 hover:text-emerald-300 p-2" title="Visualizar detalhes"><EyeIcon className="w-5 h-5" /></button>
                                                                 <button onClick={() => handleEdit(log)} className="text-blue-400 hover:text-blue-300 p-2" title="Editar registro"><EditIcon className="w-5 h-5" /></button>
                                                                 <button onClick={() => onDeleteLogRequest(log.planId, log.disciplineId, log.id)} className="text-red-500 hover:text-red-400 p-2" title="Excluir registro"><TrashIcon className="w-5 h-5" /></button>
