@@ -165,26 +165,14 @@ const TopicsTable: React.FC<{
         });
     };
 
-    const sortedTopics = React.useMemo(() => {
-        if (sortOrder === 'original') return topics;
-        return [...topics].sort((a, b) => {
-            const weightA = INCIDENCE_CONFIG[a.incidence || 'Média'].weight;
-            const weightB = INCIDENCE_CONFIG[b.incidence || 'Média'].weight;
-            return sortOrder === 'desc' ? weightB - weightA : weightA - weightB;
-        });
-    }, [topics, sortOrder]);
+    const getIncidenceWeight = (incidence?: TopicIncidence): number => {
+        if (!incidence) return 0;
+        return INCIDENCE_CONFIG[incidence]?.weight ?? 0;
+    };
 
-    const groupedTopics = React.useMemo<TopicHierarchyGroup[]>(() => {
-        if (sortOrder !== 'original') {
-            return sortedTopics.map(topic => ({
-                parent: topic,
-                subtopics: [],
-                isStandaloneSubtopic: Boolean(topic.isSubtopic || topic.name.startsWith('  ')),
-            }));
-        }
-
+    const baseGroupedTopics = React.useMemo<TopicHierarchyGroup[]>(() => {
         const groups: TopicHierarchyGroup[] = [];
-        sortedTopics.forEach(topic => {
+        topics.forEach(topic => {
             const isSub = Boolean(topic.isSubtopic || topic.name.startsWith('  '));
             if (!isSub) {
                 groups.push({ parent: topic, subtopics: [] });
@@ -195,11 +183,49 @@ const TopicsTable: React.FC<{
             }
         });
         return groups;
-    }, [sortedTopics, sortOrder]);
+    }, [topics]);
+
+    const groupedTopics = React.useMemo<TopicHierarchyGroup[]>(() => {
+        if (sortOrder === 'original') return baseGroupedTopics;
+
+        const compareByIncidence = (
+            a: AggregatedTopic,
+            b: AggregatedTopic,
+            indexA: number,
+            indexB: number
+        ): number => {
+            const weightA = getIncidenceWeight(a.incidence);
+            const weightB = getIncidenceWeight(b.incidence);
+            if (weightA !== weightB) {
+                return sortOrder === 'desc' ? weightB - weightA : weightA - weightB;
+            }
+            return indexA - indexB;
+        };
+
+        return baseGroupedTopics
+            .map((group, groupIndex) => {
+                const sortedSubtopics = group.subtopics
+                    .map((sub, subIndex) => ({ sub, subIndex }))
+                    .sort((a, b) => compareByIncidence(a.sub, b.sub, a.subIndex, b.subIndex))
+                    .map(entry => entry.sub);
+
+                return {
+                    group: {
+                        ...group,
+                        subtopics: sortedSubtopics,
+                    },
+                    groupIndex,
+                };
+            })
+            .sort((a, b) =>
+                compareByIncidence(a.group.parent, b.group.parent, a.groupIndex, b.groupIndex)
+            )
+            .map(entry => entry.group);
+    }, [baseGroupedTopics, sortOrder]);
 
     React.useEffect(() => {
         if (searchActive) {
-            const parentsWithSubs = groupedTopics
+            const parentsWithSubs = baseGroupedTopics
                 .filter(g => g.subtopics.length > 0)
                 .map(g => g.parent.id);
             setExpandedParentIds(new Set(parentsWithSubs));
@@ -207,7 +233,7 @@ const TopicsTable: React.FC<{
             setExpandedParentIds(new Set());
         }
         prevSearchActiveRef.current = Boolean(searchActive);
-    }, [searchActive, groupedTopics]);
+    }, [searchActive, baseGroupedTopics]);
 
     React.useEffect(() => {
         if (!targetTopicId) return;
