@@ -58,11 +58,11 @@ const NavItem: React.FC<NavItemProps> = ({ icon, label, active = false, onClick,
 
 const StudyDayLogo = ({ isOpen }: { isOpen: boolean }) => (
     <div className="flex items-center h-20 px-4 border-b border-gray-700">
-        <div className="w-10 h-10 flex-shrink-0 lg:w-full lg:flex lg:justify-center lg:group-hover:w-10 transition-all duration-300 ease-in-out">
+        <div className="w-12 h-12 flex-shrink-0 lg:w-full lg:flex lg:justify-center lg:group-hover:w-12 transition-all duration-300 ease-in-out">
             <img
                 src="/icon.png"
                 alt="StudyDay"
-                className="w-10 h-10 object-contain flex-shrink-0"
+                className="w-12 h-12 object-contain flex-shrink-0"
             />
         </div>
         <span className={`
