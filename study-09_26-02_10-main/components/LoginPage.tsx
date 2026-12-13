@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { UserIcon } from '../constants';
 import { supabase } from '../src/lib/supabase';
 import { showSuccess, showError } from '../src/utils/toast';
 
@@ -34,7 +33,11 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onNavigateToRegis
         <div className="flex items-center justify-center min-h-screen bg-gray-900 p-4">
             <div className="bg-gray-800 rounded-xl shadow-2xl p-8 w-full max-w-md text-white">
                 <div className="flex flex-col items-center mb-8">
-                    <UserIcon className="w-16 h-16 text-emerald-400 mb-4" />
+                    <img
+                        src="/icon.png"
+                        alt="StudyDay"
+                        className="w-20 h-20 object-contain mb-4"
+                    />
                     <h2 className="text-3xl font-bold text-white">StudyDay</h2>
                     <p className="text-gray-400 mt-2">Faça login para continuar.</p>
                 </div>
