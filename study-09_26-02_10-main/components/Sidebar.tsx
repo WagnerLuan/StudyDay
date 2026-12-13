@@ -58,11 +58,12 @@ const NavItem: React.FC<NavItemProps> = ({ icon, label, active = false, onClick,
 
 const StudyDayLogo = ({ isOpen }: { isOpen: boolean }) => (
     <div className="flex items-center h-20 px-4 border-b border-gray-700">
-        <div className="w-9 h-9 flex-shrink-0 lg:w-full lg:flex lg:justify-center lg:group-hover:w-9 transition-all duration-300 ease-in-out">
-            <svg width="36" height="36" viewBox="0 0 50 50" className="flex-shrink-0">
-                <circle cx="25" cy="25" r="20" stroke="#34D399" strokeWidth="5" fill="none" />
-                <circle cx="25" cy="10" r="6" fill="#34D399" />
-            </svg>
+        <div className="w-10 h-10 flex-shrink-0 lg:w-full lg:flex lg:justify-center lg:group-hover:w-10 transition-all duration-300 ease-in-out">
+            <img
+                src="/icon.png"
+                alt="StudyDay"
+                className="w-10 h-10 object-contain flex-shrink-0"
+            />
         </div>
         <span className={`
             text-2xl font-bold text-white whitespace-nowrap ml-2 overflow-hidden transition-all duration-300 ease-in-out
