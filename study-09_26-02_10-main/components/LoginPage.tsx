@@ -36,7 +36,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onNavigateToRegis
                     <img
                         src="/icon.png"
                         alt="StudyDay"
-                        className="w-20 h-20 object-contain mb-4"
+                        className="w-32 h-32 object-contain mb-4"
                     />
                     <h2 className="text-3xl font-bold text-white">StudyDay</h2>
                     <p className="text-gray-400 mt-2">Faça login para continuar.</p>
