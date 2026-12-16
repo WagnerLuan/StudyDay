@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Bell, BellOff, Volume2, VolumeX } from 'lucide-react';
+import { Bell, BellOff, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { StudyPlan } from '../types';
 import { TimerState } from '../src/hooks/useTimer';
 import { unlockAudioContext } from '../src/utils/alarmAudio';
@@ -69,6 +69,13 @@ const parseDurationToSeconds = (value: string): number | null => {
     return Math.floor(parts[0] * 60);
 };
 
+const StudyDayFallbackIcon: React.FC<{ className?: string }> = ({ className = 'w-6 h-6' }) => (
+    <svg viewBox="0 0 50 50" className={className} aria-hidden="true">
+        <circle cx="25" cy="25" r="20" stroke="#34D399" strokeWidth="5" fill="none" />
+        <circle cx="25" cy="10" r="6" fill="#34D399" />
+    </svg>
+);
+
 const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     isOpen,
     onClose,
@@ -92,6 +99,9 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     const [alarmGoalInput, setAlarmGoalInput] = React.useState(() =>
         formatTime(timerState.mode === 'timer' ? timerState.timerDuration : timerState.stopwatchGoalSeconds)
     );
+    const [isExpanded, setIsExpanded] = React.useState(false);
+    const [iconError, setIconError] = React.useState(false);
+    const enteredBrowserFullscreenRef = React.useRef(false);
 
     const activeGoalSeconds = timerState.mode === 'timer' ? timerState.timerDuration : timerState.stopwatchGoalSeconds;
 
@@ -108,6 +118,77 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         }
     }, [isOpen, timerState.mode, timerState.timerDuration, timerState.stopwatchGoalSeconds]);
 
+    const exitBrowserFullscreenIfNeeded = React.useCallback(() => {
+        if (typeof document !== 'undefined' && document.fullscreenElement && enteredBrowserFullscreenRef.current) {
+            enteredBrowserFullscreenRef.current = false;
+            document.exitFullscreen?.().catch(() => {
+                // Ignorar erro caso o navegador não permita
+            });
+        } else {
+            enteredBrowserFullscreenRef.current = false;
+        }
+    }, []);
+
+    const enterFocusMode = React.useCallback(() => {
+        setIsExpanded(true);
+        if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+            try {
+                const promise = document.documentElement.requestFullscreen();
+                if (promise && typeof promise.then === 'function') {
+                    promise
+                        .then(() => {
+                            enteredBrowserFullscreenRef.current = true;
+                        })
+                        .catch(() => {
+                            enteredBrowserFullscreenRef.current = false;
+                        });
+                }
+            } catch {
+                enteredBrowserFullscreenRef.current = false;
+            }
+        }
+    }, []);
+
+    const exitFocusMode = React.useCallback(() => {
+        setIsExpanded(false);
+        exitBrowserFullscreenIfNeeded();
+    }, [exitBrowserFullscreenIfNeeded]);
+
+    const toggleFocusMode = React.useCallback(() => {
+        if (isExpanded) {
+            exitFocusMode();
+        } else {
+            enterFocusMode();
+        }
+    }, [isExpanded, enterFocusMode, exitFocusMode]);
+
+    // Sincronizar caso o usuário saia do fullscreen nativo do navegador pelo ESC
+    React.useEffect(() => {
+        if (typeof document === 'undefined') return;
+        const handleFullscreenChange = () => {
+            if (!document.fullscreenElement && enteredBrowserFullscreenRef.current) {
+                enteredBrowserFullscreenRef.current = false;
+                setIsExpanded(false);
+            }
+        };
+        document.addEventListener('fullscreenchange', handleFullscreenChange);
+        return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    }, []);
+
+    // Garantir que ao fechar o modal saia do Modo Foco e do fullscreen
+    React.useEffect(() => {
+        if (!isOpen && isExpanded) {
+            setIsExpanded(false);
+            exitBrowserFullscreenIfNeeded();
+        }
+    }, [isOpen, isExpanded, exitBrowserFullscreenIfNeeded]);
+
+    const handleCloseModal = React.useCallback(() => {
+        setIsExpanded(false);
+        exitBrowserFullscreenIfNeeded();
+        onClose();
+    }, [exitBrowserFullscreenIfNeeded, onClose]);
+
     const allDisciplines = React.useMemo(() => {
         return plans.flatMap(plan =>
             plan.disciplines.map(disc => ({ ...disc, planId: plan.id, planName: plan.name }))
@@ -119,6 +200,11 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         return allDisciplines.filter(d => d.planId === timerState.context.planId);
     }, [allDisciplines, timerState.context.planId]);
 
+    const selectedPlan = React.useMemo(
+        () => plans.find(p => p.id === timerState.context.planId),
+        [plans, timerState.context.planId]
+    );
+
     const selectedDiscipline = React.useMemo(
         () => allDisciplines.find(d => d.id === timerState.context.disciplineId),
         [allDisciplines, timerState.context.disciplineId]
@@ -126,7 +212,24 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
 
     const availableTopics = React.useMemo(() => selectedDiscipline?.topicsList || [], [selectedDiscipline]);
 
-    if (!isOpen) return null;
+    const selectedTopic = React.useMemo(
+        () => availableTopics.find(t => t.id === timerState.context.topicId),
+        [availableTopics, timerState.context.topicId]
+    );
+
+    const contextBreadcrumb = React.useMemo(() => {
+        const parts = [selectedPlan?.name, selectedDiscipline?.name, selectedTopic?.name].filter(Boolean);
+        return parts.length > 0 ? `• Sessão de Estudo • ${parts.join(' > ')}` : '• Sessão de Estudo';
+    }, [selectedPlan?.name, selectedDiscipline?.name, selectedTopic?.name]);
+
+    const goalProgressPercent = React.useMemo(() => {
+        if (activeGoalSeconds <= 0) return 0;
+        if (timerState.mode === 'timer') {
+            const elapsed = Math.max(0, timerState.timerDuration - displayTime);
+            return Math.min(100, Math.max(0, (elapsed / timerState.timerDuration) * 100));
+        }
+        return Math.min(100, Math.max(0, (displayTime / activeGoalSeconds) * 100));
+    }, [activeGoalSeconds, timerState.mode, timerState.timerDuration, displayTime]);
 
     const handleTimerInputChange = (value: string) => {
         setTimerInput(value);
@@ -242,35 +345,332 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         onUpdateContext({ ...timerState.context, ...updates });
     };
 
+    const keydownHandlerRef = React.useRef<(e: KeyboardEvent) => void>(() => {});
+    keydownHandlerRef.current = (e: KeyboardEvent) => {
+        const target = e.target as HTMLElement | null;
+        const isInputFocused =
+            !!target &&
+            (target.tagName === 'INPUT' ||
+                target.tagName === 'TEXTAREA' ||
+                target.tagName === 'SELECT' ||
+                target.isContentEditable);
+
+        if (e.key === 'Escape') {
+            if (isExpanded) {
+                e.preventDefault();
+                exitFocusMode();
+            }
+            return;
+        }
+
+        if (isInputFocused || e.ctrlKey || e.metaKey || e.altKey) {
+            return;
+        }
+
+        if (e.key === 'f' || e.key === 'F') {
+            e.preventDefault();
+            toggleFocusMode();
+            return;
+        }
+
+        if (e.code === 'Space' || e.key === ' ') {
+            e.preventDefault();
+            handlePlayPauseClick();
+        }
+    };
+
+    React.useEffect(() => {
+        if (!isOpen || typeof window === 'undefined') return;
+        const onKeyDown = (e: KeyboardEvent) => keydownHandlerRef.current(e);
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen]);
+
+    if (!isOpen) return null;
+
     const isTimerGoalLocked = timerState.mode === 'timer' && timerState.isActive;
 
-    return (
-        <div className="fixed inset-0 bg-black bg-opacity-80 flex justify-center items-center z-50 p-4 backdrop-blur-sm" onClick={onClose}>
+    const renderSoundButton = (compact?: boolean) => (
+        <button
+            type="button"
+            onClick={onToggleMute}
+            title={timerState.isMuted ? 'Mutado — clique para ativar o som' : 'Som: Ativo — clique para mutar'}
+            aria-label={timerState.isMuted ? 'Ativar som' : 'Mutar som'}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                timerState.isMuted
+                    ? 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-600'
+                    : compact
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400/90 hover:bg-emerald-500/20'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
+            }`}
+        >
+            {timerState.isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <span className="hidden sm:inline">{timerState.isMuted ? 'Mutado' : 'Som: Ativo'}</span>
+        </button>
+    );
+
+    const renderExpandButton = () => (
+        <button
+            type="button"
+            onClick={(e) => {
+                e.currentTarget.blur();
+                toggleFocusMode();
+            }}
+            title={isExpanded ? 'Sair do Modo Foco' : 'Modo Foco (F)'}
+            aria-label={isExpanded ? 'Sair do Modo Foco' : 'Modo Foco (F)'}
+            className="p-1.5 rounded-lg border border-transparent text-slate-400 hover:text-emerald-400 hover:bg-slate-700/60 hover:border-slate-600/70 transition-colors cursor-pointer"
+        >
+            {isExpanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+        </button>
+    );
+
+    if (isExpanded) {
+        return (
             <div
-                className="bg-gray-800/90 border border-gray-700 rounded-xl shadow-2xl p-6 sm:p-8 w-full max-w-4xl text-white transform transition-all relative max-h-[95vh] overflow-y-auto"
+                className="fixed inset-0 z-50 w-screen h-screen bg-[#0f172a] text-white flex flex-col justify-between p-5 sm:p-8 transition-all duration-300 overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+            >
+                {/* Cabeçalho superior discreto */}
+                <header className="flex items-start sm:items-center justify-between gap-4 w-full max-w-6xl mx-auto">
+                    <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                            {!iconError ? (
+                                <img
+                                    src="/icon.png"
+                                    alt="StudyDay"
+                                    className="w-6 h-6 object-contain"
+                                    onError={() => setIconError(true)}
+                                />
+                            ) : (
+                                <StudyDayFallbackIcon className="w-5 h-5" />
+                            )}
+                        </div>
+                        <div className="min-w-0">
+                            <div className="text-sm font-bold tracking-tight text-slate-200 leading-tight">
+                                StudyDay
+                            </div>
+                            <p className="text-xs text-slate-400 truncate mt-0.5" title={contextBreadcrumb}>
+                                {contextBreadcrumb}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                        {renderSoundButton(true)}
+                        {renderExpandButton()}
+                        <button
+                            type="button"
+                            onClick={handleCloseModal}
+                            className="p-1.5 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                            aria-label="Fechar Sessão de Estudo"
+                            title="Fechar"
+                        >
+                            <XIcon className="w-5 h-5" />
+                        </button>
+                    </div>
+                </header>
+
+                {/* Área Central Imersiva */}
+                <main className="flex-1 flex flex-col items-center justify-center w-full max-w-4xl mx-auto py-8 text-center">
+                    {/* Seletor discreto de modo (Cronômetro / Timer) */}
+                    <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-900/80 border border-slate-800 mb-6">
+                        <button
+                            type="button"
+                            onClick={() => onSetMode('cronometro')}
+                            className={`px-3.5 py-1 rounded-full text-xs font-semibold uppercase tracking-wider transition-all cursor-pointer ${
+                                timerState.mode === 'cronometro'
+                                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                                    : 'text-slate-500 hover:text-slate-300 border border-transparent'
+                            }`}
+                        >
+                            Cronômetro
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => onSetMode('timer')}
+                            className={`px-3.5 py-1 rounded-full text-xs font-semibold uppercase tracking-wider transition-all cursor-pointer ${
+                                timerState.mode === 'timer'
+                                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                                    : 'text-slate-500 hover:text-slate-300 border border-transparent'
+                            }`}
+                        >
+                            Timer
+                        </button>
+                    </div>
+
+                    {/* Números Gigantes */}
+                    <div className="w-full max-w-2xl mx-auto">
+                        <p className="text-7xl sm:text-8xl md:text-9xl font-mono font-bold tracking-widest text-[#34d399] drop-shadow-[0_0_24px_rgba(52,211,153,0.35)] tabular-nums select-none leading-none">
+                            {formatTime(displayTime)}
+                        </p>
+
+                        {/* Barra de progresso horizontal fina e arredondada */}
+                        {activeGoalSeconds > 0 && (
+                            <div
+                                className="w-full max-w-lg mx-auto h-1.5 bg-slate-800/90 rounded-full overflow-hidden mt-6 border border-slate-700/40"
+                                role="progressbar"
+                                aria-valuenow={Math.round(goalProgressPercent)}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                            >
+                                <div
+                                    className="h-full bg-[#34d399] rounded-full transition-all duration-500 shadow-[0_0_10px_rgba(52,211,153,0.5)]"
+                                    style={{ width: `${goalProgressPercent}%` }}
+                                />
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Pílula discreta de configuração da meta + toggle do bip */}
+                    <div className="mt-7 inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-2 px-4 py-2 rounded-full bg-slate-900/75 border border-slate-800 text-xs text-slate-400">
+                        <div className="flex items-center gap-1.5">
+                            <Bell className="w-3.5 h-3.5 text-emerald-400/80" />
+                            <label htmlFor="alarm-goal-input" className="text-slate-400 font-medium">
+                                Meta:
+                            </label>
+                            <input
+                                id="alarm-goal-input"
+                                type="text"
+                                value={alarmGoalInput}
+                                onChange={(e) => handleAlarmGoalChange(e.target.value)}
+                                onBlur={handleAlarmGoalCommit}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.currentTarget.blur();
+                                    }
+                                }}
+                                disabled={isTimerGoalLocked}
+                                placeholder="00:00:00"
+                                className="w-[74px] bg-transparent border-b border-slate-700 focus:border-emerald-400 px-1 py-0.5 text-center text-xs font-mono text-emerald-300 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+                            />
+                        </div>
+
+                        <span className="hidden sm:inline h-3.5 w-px bg-slate-800" />
+
+                        <div className="flex items-center gap-1">
+                            {ALARM_PRESETS.map((preset) => {
+                                const isSelected =
+                                    activeGoalSeconds === preset.seconds &&
+                                    (timerState.mode === 'timer' || timerState.alarmEnabled);
+                                return (
+                                    <button
+                                        key={preset.label}
+                                        type="button"
+                                        disabled={isTimerGoalLocked}
+                                        onClick={() => handleSelectAlarmPreset(preset)}
+                                        className={`px-2 py-0.5 rounded-full text-[11px] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                            isSelected
+                                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold'
+                                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-transparent'
+                                        }`}
+                                    >
+                                        {preset.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        <span className="hidden sm:inline h-3.5 w-px bg-slate-800" />
+
+                        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={timerState.alarmEnabled}
+                                onClick={() => onSetAlarmEnabled(!timerState.alarmEnabled)}
+                                className={`relative inline-flex h-4 w-8 items-center rounded-full transition-colors cursor-pointer ${
+                                    timerState.alarmEnabled ? 'bg-emerald-500' : 'bg-slate-700'
+                                }`}
+                            >
+                                <span
+                                    className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                                        timerState.alarmEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                                    }`}
+                                />
+                            </button>
+                            <span className="text-[11px] text-slate-400">Bip intermitente ao atingir meta</span>
+                        </label>
+                    </div>
+
+                    {timerState.isAlarmRinging && (
+                        <div className="mt-5 flex justify-center">
+                            <div
+                                role="alert"
+                                className="inline-flex items-center gap-3 px-4 py-2 rounded-full bg-amber-500/15 border border-amber-400/50 text-amber-200 text-sm font-medium shadow-lg"
+                            >
+                                <span className="inline-flex items-center gap-1.5">
+                                    <Bell className="w-4 h-4 text-amber-400 animate-bounce" />
+                                    <span>Meta atingida!</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={onDismissAlarm}
+                                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
+                                >
+                                    <BellOff className="w-3.5 h-3.5" />
+                                    Silenciar
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Botões de controle principais centralizados */}
+                    <div className="flex justify-center items-center gap-6 mt-10">
+                        <button
+                            type="button"
+                            onClick={() => onReset()}
+                            className="w-14 h-14 bg-slate-800 border border-slate-700 rounded-full flex items-center justify-center text-slate-200 shadow-lg hover:bg-slate-700 transition-colors cursor-pointer"
+                            title="Reiniciar"
+                            aria-label="Reiniciar"
+                        >
+                            <RestartIcon className="w-7 h-7" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handlePlayPauseClick}
+                            className="w-20 h-20 bg-emerald-500 rounded-full flex items-center justify-center text-white shadow-[0_0_25px_rgba(16,185,129,0.35)] hover:bg-emerald-400 transition-all transform hover:scale-105 active:scale-95 cursor-pointer"
+                            aria-label={!timerState.isActive || timerState.isPaused ? 'Iniciar' : 'Pausar'}
+                        >
+                            {!timerState.isActive || timerState.isPaused ? <PlayIcon className="w-8 h-8" /> : <PauseIcon className="w-8 h-8" />}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleLogClick}
+                            className="w-14 h-14 bg-slate-800 border border-slate-700 rounded-full flex items-center justify-center text-slate-200 shadow-lg hover:bg-slate-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                            disabled={!timerState.isActive || !timerState.context.topicId}
+                            title="Registrar Estudo"
+                            aria-label="Registrar Estudo"
+                        >
+                            <PlusIcon className="w-7 h-7" />
+                        </button>
+                    </div>
+                </main>
+
+                {/* Rodapé discreto */}
+                <footer className="text-center pb-1">
+                    <p className="text-xs text-slate-500 tracking-wide select-none">
+                        Aperte ESC ou F para sair do modo tela cheia • Barra de espaço para pausar
+                    </p>
+                </footer>
+            </div>
+        );
+    }
+
+    return (
+        <div className="fixed inset-0 bg-black bg-opacity-80 flex justify-center items-center z-50 p-4 backdrop-blur-sm transition-all duration-300" onClick={handleCloseModal}>
+            <div
+                className="bg-gray-800/90 border border-gray-700 rounded-xl shadow-2xl p-6 sm:p-8 w-full max-w-4xl text-white transform transition-all duration-300 relative max-h-[95vh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
             >
                 <div className="flex items-center justify-between gap-4 mb-4">
                     <h2 className="text-xl font-bold truncate">{selectedDiscipline?.name || 'Sessão de Estudo'}</h2>
 
                     <div className="flex items-center gap-2 flex-shrink-0">
+                        {renderSoundButton()}
+                        {renderExpandButton()}
                         <button
                             type="button"
-                            onClick={onToggleMute}
-                            title={timerState.isMuted ? 'Mutado — clique para ativar o som' : 'Som: Ativo — clique para mutar'}
-                            aria-label={timerState.isMuted ? 'Ativar som' : 'Mutar som'}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                                timerState.isMuted
-                                    ? 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-600'
-                                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
-                            }`}
-                        >
-                            {timerState.isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                            <span className="hidden sm:inline">{timerState.isMuted ? 'Mutado' : 'Som: Ativo'}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={onClose}
+                            onClick={handleCloseModal}
                             className="p-1 text-gray-500 hover:text-white transition-colors cursor-pointer"
                             aria-label="Fechar Sessão de Estudo"
                         >
