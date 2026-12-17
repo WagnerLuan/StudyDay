@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Bell, BellOff, Maximize2, Minimize2, Sun, Volume2, VolumeX } from 'lucide-react';
+import { Bell, BellOff, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { StudyPlan } from '../types';
 import { TimerState } from '../src/hooks/useTimer';
 import { unlockAudioContext } from '../src/utils/alarmAudio';
@@ -101,7 +101,6 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     );
     const [isExpanded, setIsExpanded] = React.useState(false);
     const [iconError, setIconError] = React.useState(false);
-    const [isWakeLockActive, setIsWakeLockActive] = React.useState(false);
     const enteredBrowserFullscreenRef = React.useRef(false);
     const wakeLockRef = React.useRef<WakeLockSentinel | null>(null);
     const isRunning = isOpen && timerState.isActive && !timerState.isPaused;
@@ -191,7 +190,6 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     const releaseWakeLock = React.useCallback(async () => {
         const current = wakeLockRef.current;
         wakeLockRef.current = null;
-        setIsWakeLockActive(false);
         if (current) {
             try {
                 await current.release();
@@ -209,7 +207,6 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
             return;
         }
         if (wakeLockRef.current && !wakeLockRef.current.released) {
-            setIsWakeLockActive(true);
             return;
         }
 
@@ -222,7 +219,6 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                     // Ignorar
                 }
                 wakeLockRef.current = null;
-                setIsWakeLockActive(false);
                 return;
             }
 
@@ -230,15 +226,12 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                 if (wakeLockRef.current === sentinel) {
                     wakeLockRef.current = null;
                 }
-                setIsWakeLockActive(false);
             });
 
             wakeLockRef.current = sentinel;
-            setIsWakeLockActive(true);
         } catch {
             // Dispositivo sem suporte, permissão negada ou modo economia extrema
             wakeLockRef.current = null;
-            setIsWakeLockActive(false);
         }
     }, []);
 
@@ -733,13 +726,7 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                 </main>
 
                 {/* Rodapé discreto */}
-                <footer className="flex flex-col items-center gap-1.5 text-center pb-1">
-                    {isWakeLockActive && (
-                        <span className="inline-flex items-center gap-1.5 text-[11px] text-amber-300/80 select-none">
-                            <Sun className="w-3.5 h-3.5" />
-                            <span>Tela mantida ativa</span>
-                        </span>
-                    )}
+                <footer className="text-center pb-1">
                     <p className="text-xs text-slate-500 tracking-wide select-none">
                         Aperte ESC ou F para sair do modo tela cheia • Barra de espaço para pausar
                     </p>
