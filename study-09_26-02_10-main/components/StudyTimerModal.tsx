@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Bell, BellOff, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { Bell, BellOff, Maximize2, Minimize2, Sun, Volume2, VolumeX } from 'lucide-react';
 import { StudyPlan } from '../types';
 import { TimerState } from '../src/hooks/useTimer';
 import { unlockAudioContext } from '../src/utils/alarmAudio';
@@ -101,7 +101,12 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     );
     const [isExpanded, setIsExpanded] = React.useState(false);
     const [iconError, setIconError] = React.useState(false);
+    const [isWakeLockActive, setIsWakeLockActive] = React.useState(false);
     const enteredBrowserFullscreenRef = React.useRef(false);
+    const wakeLockRef = React.useRef<WakeLockSentinel | null>(null);
+    const isRunning = isOpen && timerState.isActive && !timerState.isPaused;
+    const isRunningRef = React.useRef(isRunning);
+    isRunningRef.current = isRunning;
 
     const activeGoalSeconds = timerState.mode === 'timer' ? timerState.timerDuration : timerState.stopwatchGoalSeconds;
 
@@ -183,11 +188,92 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         }
     }, [isOpen, isExpanded, exitBrowserFullscreenIfNeeded]);
 
+    const releaseWakeLock = React.useCallback(async () => {
+        const current = wakeLockRef.current;
+        wakeLockRef.current = null;
+        setIsWakeLockActive(false);
+        if (current) {
+            try {
+                await current.release();
+            } catch {
+                // Ignorar erro caso o sentinel já tenha sido liberado
+            }
+        }
+    }, []);
+
+    const requestWakeLock = React.useCallback(async () => {
+        if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+            return;
+        }
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+            return;
+        }
+        if (wakeLockRef.current && !wakeLockRef.current.released) {
+            setIsWakeLockActive(true);
+            return;
+        }
+
+        try {
+            const sentinel = await navigator.wakeLock.request('screen');
+            if (!isRunningRef.current) {
+                try {
+                    await sentinel.release();
+                } catch {
+                    // Ignorar
+                }
+                wakeLockRef.current = null;
+                setIsWakeLockActive(false);
+                return;
+            }
+
+            sentinel.addEventListener('release', () => {
+                if (wakeLockRef.current === sentinel) {
+                    wakeLockRef.current = null;
+                }
+                setIsWakeLockActive(false);
+            });
+
+            wakeLockRef.current = sentinel;
+            setIsWakeLockActive(true);
+        } catch {
+            // Dispositivo sem suporte, permissão negada ou modo economia extrema
+            wakeLockRef.current = null;
+            setIsWakeLockActive(false);
+        }
+    }, []);
+
+    React.useEffect(() => {
+        if (!isRunning) {
+            releaseWakeLock();
+            return;
+        }
+
+        requestWakeLock();
+
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'visible' && isRunningRef.current) {
+                requestWakeLock();
+            }
+        };
+
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', handleVisibilityChange);
+        }
+
+        return () => {
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', handleVisibilityChange);
+            }
+            releaseWakeLock();
+        };
+    }, [isRunning, requestWakeLock, releaseWakeLock]);
+
     const handleCloseModal = React.useCallback(() => {
         setIsExpanded(false);
         exitBrowserFullscreenIfNeeded();
+        releaseWakeLock();
         onClose();
-    }, [exitBrowserFullscreenIfNeeded, onClose]);
+    }, [exitBrowserFullscreenIfNeeded, releaseWakeLock, onClose]);
 
     const allDisciplines = React.useMemo(() => {
         return plans.flatMap(plan =>
@@ -647,7 +733,13 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                 </main>
 
                 {/* Rodapé discreto */}
-                <footer className="text-center pb-1">
+                <footer className="flex flex-col items-center gap-1.5 text-center pb-1">
+                    {isWakeLockActive && (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-amber-300/80 select-none">
+                            <Sun className="w-3.5 h-3.5" />
+                            <span>Tela mantida ativa</span>
+                        </span>
+                    )}
                     <p className="text-xs text-slate-500 tracking-wide select-none">
                         Aperte ESC ou F para sair do modo tela cheia • Barra de espaço para pausar
                     </p>
