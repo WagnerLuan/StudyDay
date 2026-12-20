@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { ArrowUpDown, ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowUpDown, ArrowDown, ArrowUp, Search, X } from 'lucide-react';
 import { PlusCircleIcon, StarIcon, CheckIcon, XMarkIcon, PencilIcon, TrashIcon, ClockIcon, MinusCircleIcon } from '../constants';
 import RegistrarSimuladoModal from './RegistrarSimuladoModal';
 import { Simulado, StudyPlan } from '../types';
@@ -29,6 +29,20 @@ const formatAverageTimePerQuestion = (totalSeconds: number, totalQuestions: numb
     const mins = Math.floor(avgSeconds / 60);
     const secs = avgSeconds % 60;
     return `${mins}m ${secs.toString().padStart(2, '0')}s`;
+};
+
+const getSimuladoSummaryMetrics = (simulado: Simulado) => {
+    let totalCorrect = 0;
+    let totalQuestions = 0;
+    (simulado.disciplines || []).forEach(d => {
+        totalCorrect += Number(d.correctAnswers) || 0;
+        totalQuestions += Number(d.totalQuestions) || 0;
+    });
+    const performance = totalQuestions > 0 ? (totalCorrect / totalQuestions) * 100 : 0;
+    const rawDate = simulado.date?.includes('T') ? simulado.date : `${simulado.date}T00:00:00`;
+    const parsedTime = new Date(rawDate).getTime();
+    const dateTime = Number.isNaN(parsedTime) ? 0 : parsedTime;
+    return { totalQuestions, performance, dateTime };
 };
 
 const CircularProgress: React.FC<{ percentage: number; totalQuestions: number }> = ({ percentage, totalQuestions }) => {
@@ -267,11 +281,65 @@ const SimuladosPage: React.FC<SimuladosPageProps> = ({
     const [simuladoToEdit, setSimuladoToEdit] = React.useState<Simulado | null>(null);
     const [chartView, setChartView] = React.useState<'desempenho' | 'pontuacao'>('desempenho');
     const [selectedDisciplineFilter, setSelectedDisciplineFilter] = React.useState<string>('all');
+    const [searchQuery, setSearchQuery] = React.useState('');
+    const [sortOption, setSortOption] = React.useState<'recent' | 'performanceDesc' | 'performanceAsc' | 'questionsDesc'>('recent');
+    const [questionsFilter, setQuestionsFilter] = React.useState<'all' | 'upTo15' | '16to30' | 'over30'>('all');
 
     const filteredSimulados = React.useMemo(() => {
         if (selectedFilterPlanIds.includes('all')) return simulados;
         return simulados.filter(s => selectedFilterPlanIds.includes(s.plan_id));
     }, [simulados, selectedFilterPlanIds]);
+
+    const displayedSimulados = React.useMemo(() => {
+        const normalizedQuery = searchQuery
+            .trim()
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+
+        const withMetrics = filteredSimulados
+            .map(simulado => ({
+                simulado,
+                ...getSimuladoSummaryMetrics(simulado),
+            }))
+            .filter(item => {
+                if (normalizedQuery) {
+                    const normalizedName = (item.simulado.name || '')
+                        .toLowerCase()
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '');
+                    if (!normalizedName.includes(normalizedQuery)) return false;
+                }
+
+                if (questionsFilter === 'upTo15' && item.totalQuestions > 15) return false;
+                if (questionsFilter === '16to30' && (item.totalQuestions < 16 || item.totalQuestions > 30)) return false;
+                if (questionsFilter === 'over30' && item.totalQuestions <= 30) return false;
+
+                return true;
+            });
+
+        withMetrics.sort((a, b) => {
+            if (sortOption === 'performanceDesc') {
+                if (b.performance !== a.performance) return b.performance - a.performance;
+            } else if (sortOption === 'performanceAsc') {
+                if (a.performance !== b.performance) return a.performance - b.performance;
+            } else if (sortOption === 'questionsDesc') {
+                if (b.totalQuestions !== a.totalQuestions) return b.totalQuestions - a.totalQuestions;
+            }
+            return b.dateTime - a.dateTime;
+        });
+
+        return withMetrics.map(item => item.simulado);
+    }, [filteredSimulados, searchQuery, sortOption, questionsFilter]);
+
+    const hasActiveListFilters =
+        searchQuery.trim().length > 0 || sortOption !== 'recent' || questionsFilter !== 'all';
+
+    const handleClearListFilters = () => {
+        setSearchQuery('');
+        setSortOption('recent');
+        setQuestionsFilter('all');
+    };
 
     const disciplineColorLookup = React.useMemo(() => {
         const byPlanAndName = new Map<string, string>();
@@ -565,16 +633,104 @@ const SimuladosPage: React.FC<SimuladosPageProps> = ({
                                 </div>
                             </div>
                         </div>
-                         <div className="space-y-4">
-                            {filteredSimulados.map(simulado => (
-                                <SimuladoListItem 
-                                    key={simulado.id} 
-                                    simulado={simulado} 
-                                    onEdit={handleOpenEdit}
-                                    onDelete={onDeleteSimulado}
-                                    getDisciplineColor={disciplineColorLookup}
-                                />
-                            ))}
+                        <div>
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                                <h2 className="text-sm font-medium text-slate-300">
+                                    Histórico de Simulados ({displayedSimulados.length})
+                                </h2>
+
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                    <div className="relative flex-1 sm:flex-initial min-w-[170px]">
+                                        <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                        <input
+                                            type="text"
+                                            value={searchQuery}
+                                            onChange={(e) => setSearchQuery(e.target.value)}
+                                            placeholder="Buscar simulado..."
+                                            aria-label="Buscar simulado"
+                                            className="w-full sm:w-48 bg-slate-900/90 border border-slate-700/80 text-slate-200 placeholder:text-slate-500 text-xs rounded-lg pl-8 pr-7 py-2 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 focus:border-emerald-500/50 transition-colors"
+                                        />
+                                        {searchQuery && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setSearchQuery('')}
+                                                aria-label="Limpar busca"
+                                                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
+                                            >
+                                                <X className="w-3.5 h-3.5" />
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <div className="relative flex items-center">
+                                        <ArrowUpDown
+                                            className={`w-3.5 h-3.5 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 ${
+                                                sortOption !== 'recent' ? 'text-emerald-400' : 'text-slate-400'
+                                            }`}
+                                        />
+                                        <select
+                                            value={sortOption}
+                                            onChange={(e) => setSortOption(e.target.value as 'recent' | 'performanceDesc' | 'performanceAsc' | 'questionsDesc')}
+                                            aria-label="Ordenar simulados"
+                                            className={`bg-slate-900/90 border text-slate-200 text-xs rounded-lg pl-8 pr-7 py-2 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 focus:border-emerald-500/50 transition-colors cursor-pointer ${
+                                                sortOption !== 'recent'
+                                                    ? 'border-emerald-500/40'
+                                                    : 'border-slate-700/80'
+                                            }`}
+                                        >
+                                            <option value="recent">Mais recentes</option>
+                                            <option value="performanceDesc">Maior Desempenho (%)</option>
+                                            <option value="performanceAsc">Menor Desempenho (%)</option>
+                                            <option value="questionsDesc">Mais Questões</option>
+                                        </select>
+                                    </div>
+
+                                    <select
+                                        value={questionsFilter}
+                                        onChange={(e) => setQuestionsFilter(e.target.value as 'all' | 'upTo15' | '16to30' | 'over30')}
+                                        aria-label="Filtrar por quantidade de questões"
+                                        className={`bg-slate-900/90 border text-slate-200 text-xs rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 focus:border-emerald-500/50 transition-colors cursor-pointer ${
+                                            questionsFilter !== 'all'
+                                                ? 'border-emerald-500/40'
+                                                : 'border-slate-700/80'
+                                        }`}
+                                    >
+                                        <option value="all">Questões: Todas</option>
+                                        <option value="upTo15">Até 15 questões</option>
+                                        <option value="16to30">16 a 30 questões</option>
+                                        <option value="over30">Mais de 30 questões</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            {displayedSimulados.length === 0 ? (
+                                <div className="bg-gray-800/70 border border-slate-700/60 rounded-lg px-6 py-10 text-center flex flex-col items-center gap-3">
+                                    <p className="text-sm text-slate-400">
+                                        Nenhum simulado encontrado com os filtros selecionados.
+                                    </p>
+                                    {hasActiveListFilters && (
+                                        <button
+                                            type="button"
+                                            onClick={handleClearListFilters}
+                                            className="px-3.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/80 hover:border-emerald-500/40 hover:text-emerald-300 text-xs font-medium text-slate-300 transition-colors cursor-pointer"
+                                        >
+                                            Limpar filtros
+                                        </button>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="space-y-4">
+                                    {displayedSimulados.map(simulado => (
+                                        <SimuladoListItem 
+                                            key={simulado.id} 
+                                            simulado={simulado} 
+                                            onEdit={handleOpenEdit}
+                                            onDelete={onDeleteSimulado}
+                                            getDisciplineColor={disciplineColorLookup}
+                                        />
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     </>
                 )}
