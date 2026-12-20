@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { Search, X, ChevronRight, ChevronDown } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Search, X, ChevronRight, ChevronDown, Calendar, CalendarCheck, CalendarClock, CalendarX, History } from 'lucide-react';
 import { StudyPlan, Discipline, Topic, HistoryLog, Revision, TopicIncidence } from '../types';
 import { PlusCircleIcon, CheckIcon, XMarkIcon, PencilIcon, PercentIcon, LinkIcon, EditIcon, ChevronDownIcon, FilterIcon } from '../constants';
 import ProgressBar from './ProgressBar';
@@ -12,7 +13,7 @@ import IncidenceSelector, { INCIDENCE_CONFIG, INCIDENCE_LEVELS } from './Inciden
 import { getPerformanceStyle } from '../src/utils/performanceUtils';
 import PerformanceLegend from './PerformanceLegend';
 
-type RevisionStatus = 'late' | 'on-time' | null;
+type RevisionStatus = 'late' | 'today' | 'future' | null;
 
 type AggregatedTopic = Topic & {
     originalPlanId: string;
@@ -23,6 +24,7 @@ type AggregatedTopic = Topic & {
     accuracy: number;
     lastStudied: string | null;
     revisionStatus: RevisionStatus;
+    nextRevisionDate: string | null;
     weight?: number;
     searchRanges?: TextRange[];
 }
@@ -41,6 +43,8 @@ type AggregatedDiscipline = {
     accuracy: number;
     originalDisciplines: { planId: string, disciplineId: string }[];
     revisionStatus: RevisionStatus;
+    nextRevisionDate: string | null;
+    lastStudied: string | null;
     disciplineMatchRanges?: TextRange[];
 };
 
@@ -77,15 +81,221 @@ const HighlightedText: React.FC<{ text: string; ranges?: TextRange[] }> = ({ tex
 };
 
 
-const RevisionIndicator: React.FC<{ status: RevisionStatus }> = ({ status }) => {
+interface RevisionIndicatorProps {
+    status: RevisionStatus;
+    nextRevisionDate?: string | null;
+    lastStudied?: string | null;
+    className?: string;
+}
+
+const RevisionIndicator: React.FC<RevisionIndicatorProps> = ({
+    status,
+    nextRevisionDate = null,
+    lastStudied = null,
+    className = 'ml-2 inline-flex items-center align-middle',
+}) => {
+    const [isOpen, setIsOpen] = React.useState(false);
+    const [coords, setCoords] = React.useState<{ top: number; left: number; placement: 'top' | 'bottom' } | null>(null);
+    const triggerRef = React.useRef<HTMLButtonElement>(null);
+    const tooltipRef = React.useRef<HTMLDivElement>(null);
+    const closeTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const updatePosition = React.useCallback(() => {
+        const el = triggerRef.current;
+        if (!el || typeof window === 'undefined') return;
+        const rect = el.getBoundingClientRect();
+        const tooltipHeight = tooltipRef.current?.offsetHeight ?? 58;
+        const tooltipWidth = tooltipRef.current?.offsetWidth ?? 240;
+        const margin = 8;
+
+        const placement: 'top' | 'bottom' =
+            rect.top >= tooltipHeight + margin + 8 ? 'top' : 'bottom';
+        const top = placement === 'top' ? rect.top - margin : rect.bottom + margin;
+
+        let left = rect.left + rect.width / 2;
+        const halfWidth = tooltipWidth / 2;
+        const minLeft = margin + halfWidth;
+        const maxLeft = window.innerWidth - margin - halfWidth;
+        if (maxLeft >= minLeft) {
+            left = Math.min(Math.max(left, minLeft), maxLeft);
+        } else {
+            left = window.innerWidth / 2;
+        }
+
+        setCoords({ top, left, placement });
+    }, []);
+
+    const clearCloseTimeout = () => {
+        if (closeTimeoutRef.current) {
+            clearTimeout(closeTimeoutRef.current);
+            closeTimeoutRef.current = null;
+        }
+    };
+
+    const openTooltip = () => {
+        clearCloseTimeout();
+        setIsOpen(true);
+    };
+
+    const scheduleClose = () => {
+        clearCloseTimeout();
+        closeTimeoutRef.current = setTimeout(() => {
+            setIsOpen(false);
+        }, 80);
+    };
+
+    React.useLayoutEffect(() => {
+        if (!isOpen) return;
+        updatePosition();
+        const rafId = window.requestAnimationFrame(updatePosition);
+        return () => window.cancelAnimationFrame(rafId);
+    }, [isOpen, updatePosition]);
+
+    React.useEffect(() => {
+        if (!isOpen) return;
+
+        const handleOutside = (event: MouseEvent | TouchEvent) => {
+            const target = event.target as Node;
+            if (
+                triggerRef.current &&
+                !triggerRef.current.contains(target) &&
+                (!tooltipRef.current || !tooltipRef.current.contains(target))
+            ) {
+                setIsOpen(false);
+            }
+        };
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setIsOpen(false);
+            }
+        };
+
+        const handleScrollOrResize = () => {
+            updatePosition();
+        };
+
+        document.addEventListener('mousedown', handleOutside);
+        document.addEventListener('touchstart', handleOutside);
+        document.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('scroll', handleScrollOrResize, true);
+        window.addEventListener('resize', handleScrollOrResize);
+
+        return () => {
+            document.removeEventListener('mousedown', handleOutside);
+            document.removeEventListener('touchstart', handleOutside);
+            document.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('scroll', handleScrollOrResize, true);
+            window.removeEventListener('resize', handleScrollOrResize);
+        };
+    }, [isOpen, updatePosition]);
+
+    React.useEffect(() => {
+        return () => clearCloseTimeout();
+    }, []);
+
     if (!status) return null;
-    const color = status === 'late' ? 'bg-red-500' : 'bg-green-500';
-    const label = status === 'late' ? 'Revisão Atrasada' : 'Revisão Agendada';
+
+    const statusConfig =
+        status === 'late'
+            ? {
+                  Icon: CalendarX,
+                  colorClass: 'text-rose-400 hover:text-rose-300',
+                  badgeText: '(Atrasada)',
+                  badgeClass: 'text-rose-300 font-medium',
+                  iconLineClass: 'text-rose-400',
+                  ariaStatus: 'Atrasada',
+              }
+            : status === 'today'
+            ? {
+                  Icon: CalendarClock,
+                  colorClass: 'text-amber-400 hover:text-amber-300',
+                  badgeText: '(Hoje)',
+                  badgeClass: 'text-amber-300 font-medium',
+                  iconLineClass: 'text-amber-400',
+                  ariaStatus: 'Hoje',
+              }
+            : {
+                  Icon: CalendarCheck,
+                  colorClass: 'text-emerald-400/80 hover:text-emerald-300',
+                  badgeText: '',
+                  badgeClass: '',
+                  iconLineClass: 'text-emerald-400/80',
+                  ariaStatus: 'Em dia',
+              };
+
+    const { Icon } = statusConfig;
+    const ariaLabel = nextRevisionDate
+        ? `Revisão programada: ${nextRevisionDate}${statusConfig.badgeText ? ` ${statusConfig.badgeText}` : ''}`
+        : `Revisão ${statusConfig.ariaStatus}`;
+
     return (
-        <div 
-            className={`w-2.5 h-2.5 rounded-full ${color} shadow-sm flex-shrink-0 animate-pulse`} 
-            title={label}
-        />
+        <span className={className}>
+            <button
+                ref={triggerRef}
+                type="button"
+                aria-label={ariaLabel}
+                onMouseEnter={openTooltip}
+                onMouseLeave={scheduleClose}
+                onFocus={openTooltip}
+                onBlur={scheduleClose}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    setIsOpen(prev => !prev);
+                }}
+                className={`inline-flex items-center justify-center rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-slate-500 transition-colors cursor-pointer ${statusConfig.colorClass}`}
+            >
+                <Icon className="w-3.5 h-3.5 flex-shrink-0" strokeWidth={2} />
+            </button>
+
+            {isOpen &&
+                coords &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        ref={tooltipRef}
+                        role="tooltip"
+                        onMouseEnter={clearCloseTimeout}
+                        onMouseLeave={scheduleClose}
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            position: 'fixed',
+                            top: coords.top,
+                            left: coords.left,
+                            transform:
+                                coords.placement === 'top'
+                                    ? 'translate(-50%, -100%)'
+                                    : 'translate(-50%, 0)',
+                        }}
+                        className="z-50 bg-slate-800 border border-slate-700 rounded-lg shadow-xl px-3 py-2 text-xs text-slate-200 whitespace-nowrap space-y-1.5 pointer-events-auto"
+                    >
+                        <div className="flex items-center gap-2">
+                            <Calendar className={`w-3.5 h-3.5 flex-shrink-0 ${statusConfig.iconLineClass}`} />
+                            <span>
+                                <span className="text-slate-400">Revisão programada:</span>{' '}
+                                <span className="font-medium text-slate-100">
+                                    {nextRevisionDate || '-'}
+                                </span>
+                                {statusConfig.badgeText && (
+                                    <span className={`ml-1 ${statusConfig.badgeClass}`}>
+                                        {statusConfig.badgeText}
+                                    </span>
+                                )}
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <History className="w-3.5 h-3.5 flex-shrink-0 text-slate-400" />
+                            <span>
+                                <span className="text-slate-400">Último estudo:</span>{' '}
+                                <span className={lastStudied ? 'font-medium text-slate-200' : 'text-slate-400'}>
+                                    {lastStudied || 'Não registrado'}
+                                </span>
+                            </span>
+                        </div>
+                    </div>,
+                    document.body
+                )}
+        </span>
     );
 };
 
@@ -330,7 +540,7 @@ const TopicsTable: React.FC<{
                     />
 
                     <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
+                        <div className="min-w-0">
                             <span
                                 className={`break-words leading-snug ${
                                     item.status === 'Concluído'
@@ -351,7 +561,12 @@ const TopicsTable: React.FC<{
                                 )}
                                 <HighlightedText text={cleanTitle} ranges={item.searchRanges} />
                             </span>
-                            <RevisionIndicator status={item.revisionStatus} />
+                            <RevisionIndicator
+                                status={item.revisionStatus}
+                                nextRevisionDate={item.nextRevisionDate}
+                                lastStudied={item.lastStudied}
+                                className="ml-2 inline-flex items-center align-middle"
+                            />
                         </div>
 
                         {hasChildren && totalSubs > 0 && (
@@ -649,9 +864,14 @@ const DisciplineRow: React.FC<{
                 <div className="w-1.5 h-6 rounded-full mr-4" style={{ backgroundColor: discipline.color }}></div>
                 <div className="font-bold text-white flex-grow flex items-center gap-3">
                     <div className="flex flex-col">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center">
                             <HighlightedText text={discipline.name} ranges={discipline.disciplineMatchRanges} />
-                            <RevisionIndicator status={discipline.revisionStatus} />
+                            <RevisionIndicator
+                                status={discipline.revisionStatus}
+                                nextRevisionDate={discipline.nextRevisionDate}
+                                lastStudied={discipline.lastStudied}
+                                className="ml-2 inline-flex items-center"
+                            />
                         </div>
                         <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">Peso: {Number.isInteger(discipline.weight) ? discipline.weight.toFixed(1) : discipline.weight}</span>
                     </div>
@@ -895,7 +1115,7 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
             return date;
         };
 
-        const disciplineMap = new Map<string, Omit<AggregatedDiscipline, 'topics' | 'revisionStatus'> & { topics: AggregatedTopic[], revisionStatus: RevisionStatus }>();
+        const disciplineMap = new Map<string, Omit<AggregatedDiscipline, 'topics' | 'revisionStatus' | 'nextRevisionDate' | 'lastStudied'> & { topics: AggregatedTopic[], revisionStatus: RevisionStatus, nextRevisionDate: string | null, lastStudied: string | null }>();
         const allLogs: (HistoryLog & {planId: string, disciplineId: string})[] = [];
         const allRevisions: Revision[] = [];
 
@@ -926,7 +1146,9 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                         totalQuestions: 0,
                         accuracy: 0,
                         originalDisciplines: [],
-                        revisionStatus: null
+                        revisionStatus: null,
+                        nextRevisionDate: null,
+                        lastStudied: null
                     });
                 }
 
@@ -950,6 +1172,7 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                         accuracy: 0,
                         lastStudied: null,
                         revisionStatus: null,
+                        nextRevisionDate: null,
                         incidence: topic.incidence || 'Média',
                         weight: topicWeight
                     });
@@ -997,6 +1220,9 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
             }
 
             let discRevisionStatus: RevisionStatus = null;
+            let discEarliestRevisionTime: number | null = null;
+            let discNextRevisionDate: string | null = null;
+            let discMostRecentStudyDate: Date | null = null;
             
             topicArray.forEach(topic => {
                 const cleanTopicLower = (topic.cleanName || stripTopicPrefix(topic.name)).toLowerCase();
@@ -1021,14 +1247,29 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                     (r.topicName === topic.name || (cleanTopicLower && stripTopicPrefix(r.topicName || '').toLowerCase() === cleanTopicLower))
                 );
                 if (topicRevisions.length > 0) {
-                    const hasLate = topicRevisions.some(r => parseDateYYYYMMDD(r.dueDate) < today);
-                    topic.revisionStatus = hasLate ? 'late' : 'on-time';
+                    const sortedRevisions = [...topicRevisions].sort(
+                        (a, b) => parseDateYYYYMMDD(a.dueDate).getTime() - parseDateYYYYMMDD(b.dueDate).getTime()
+                    );
+                    const earliestRev = sortedRevisions[0];
+                    const earliestRevTime = parseDateYYYYMMDD(earliestRev.dueDate).getTime();
+
+                    const hasLate = sortedRevisions.some(r => parseDateYYYYMMDD(r.dueDate) < today);
+                    const hasToday = sortedRevisions.some(r => parseDateYYYYMMDD(r.dueDate).getTime() === today.getTime());
+                    topic.revisionStatus = hasLate ? 'late' : hasToday ? 'today' : 'future';
+                    topic.nextRevisionDate = formatDateToDisplay(earliestRev.dueDate);
                     
-                    // Update Discipline Revision Status
+                    // Update Discipline Revision Status (priority: late > today > future)
                     if (topic.revisionStatus === 'late') {
                         discRevisionStatus = 'late';
-                    } else if (topic.revisionStatus === 'on-time' && discRevisionStatus !== 'late') {
-                        discRevisionStatus = 'on-time';
+                    } else if (topic.revisionStatus === 'today' && discRevisionStatus !== 'late') {
+                        discRevisionStatus = 'today';
+                    } else if (topic.revisionStatus === 'future' && !discRevisionStatus) {
+                        discRevisionStatus = 'future';
+                    }
+
+                    if (discEarliestRevisionTime === null || earliestRevTime < discEarliestRevisionTime) {
+                        discEarliestRevisionTime = earliestRevTime;
+                        discNextRevisionDate = topic.nextRevisionDate;
                     }
                 }
 
@@ -1045,6 +1286,9 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                 }
                 if (mostRecentDate) {
                     topic.lastStudied = formatDateToDisplay(mostRecentDate.toISOString().split('T')[0]);
+                    if (!discMostRecentStudyDate || mostRecentDate.getTime() > discMostRecentStudyDate.getTime()) {
+                        discMostRecentStudyDate = mostRecentDate;
+                    }
                 }
             });
 
@@ -1064,7 +1308,9 @@ const EditalPage: React.FC<EditalPageProps> = ({ plans, onUpdateTopic, onAddLog,
                 totalQuestions,
                 accuracy: totalQuestions > 0 ? Math.round((totalCorrect / totalQuestions) * 100) : 0,
                 originalDisciplines: aggDisc.originalDisciplines || [],
-                revisionStatus: discRevisionStatus
+                revisionStatus: discRevisionStatus,
+                nextRevisionDate: discNextRevisionDate,
+                lastStudied: discMostRecentStudyDate ? formatDateToDisplay(discMostRecentStudyDate.toISOString().split('T')[0]) : null
             };
         }).filter(d => {
             // Hide disciplines with no topics after filtering
