@@ -435,6 +435,11 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
                 dayOfWeek={selectedDay}
                 selectedDateStr={selectedDateStr}
                 blockToEdit={activeBlock}
+                defaultPlanId={
+                    selectedFilterPlanIds.includes('all')
+                        ? undefined
+                        : selectedFilterPlanIds.find(id => plans.some(p => p.id === id))
+                }
             />
 
             <BlockDetailModal 

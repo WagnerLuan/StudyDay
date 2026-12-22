@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from 'react';
+import { ChevronDown, Search, Check, X } from 'lucide-react';
 import { XIcon, CheckIcon } from '../constants';
 import { StudyPlan, Discipline, StudyBlock } from '../types';
+import { sortTopics, computeHierarchicalNumbers, detectSubtopicFromLine, stripTopicPrefix } from '../src/utils/topicUtils';
 
 interface AddBlockModalProps {
     isOpen: boolean;
@@ -12,6 +14,7 @@ interface AddBlockModalProps {
     dayOfWeek: number;
     selectedDateStr: string; // Nova prop: data do dia clicado
     blockToEdit?: StudyBlock | null;
+    defaultPlanId?: string;
 }
 
 const CATEGORIES = ['Teoria', 'Revisão', 'Questões', 'Leitura de Lei', 'Jurisprudência', 'Vídeoaulas'];
@@ -30,7 +33,7 @@ const SPECIAL_OPTIONS = [
     { id: 'special_todas', name: 'Todas as Disciplinas' }
 ];
 
-const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, plans, dayOfWeek, selectedDateStr, blockToEdit }) => {
+const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, plans, dayOfWeek, selectedDateStr, blockToEdit, defaultPlanId }) => {
     const [selectedPlanId, setSelectedPlanId] = React.useState('');
     const [selectedDisciplineId, setSelectedDisciplineId] = React.useState('');
     const [selectedTopicId, setSelectedTopicId] = React.useState('');
@@ -39,6 +42,11 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
     const [selectedCategories, setSelectedCategories] = React.useState<string[]>(['Teoria']);
     const [observations, setObservations] = React.useState('');
     const [repeatDays, setRepeatDays] = React.useState<number[]>([]);
+    const [isTopicDropdownOpen, setIsTopicDropdownOpen] = React.useState(false);
+    const [topicSearchQuery, setTopicSearchQuery] = React.useState('');
+    const topicComboboxRef = React.useRef<HTMLDivElement>(null);
+    const topicSearchInputRef = React.useRef<HTMLInputElement>(null);
+    const topicDropdownRef = React.useRef<HTMLDivElement>(null);
 
     const allDisciplines = React.useMemo(() => {
         return plans.flatMap(p => p.disciplines.map(d => ({ ...d, planId: p.id, planName: p.name })));
@@ -57,11 +65,105 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
         return selectedDiscipline?.topicsList || [];
     }, [selectedDiscipline]);
 
+    const normalizeForSearch = React.useCallback((text: string) => {
+        return text
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+    }, []);
+
+    const hierarchicalTopics = React.useMemo(() => {
+        const ordered = sortTopics(availableTopics).map(t => ({
+            ...t,
+            isSubtopic: t.isSubtopic ?? detectSubtopicFromLine(t.name),
+            cleanName: t.cleanName ?? (stripTopicPrefix(t.name) || t.name.trim()),
+        }));
+        const numbered = computeHierarchicalNumbers(ordered);
+
+        let lastParentId: string | null = null;
+        return numbered.map(t => {
+            if (!t.isSubtopic) {
+                lastParentId = t.id;
+            }
+            const fullLabel = `${t.displayNumber} ${t.cleanName}`.trim();
+            return {
+                ...t,
+                parentId: t.isSubtopic ? lastParentId : null,
+                fullLabel,
+            };
+        });
+    }, [availableTopics]);
+
+    const filteredHierarchicalTopics = React.useMemo(() => {
+        const normalizedQuery = normalizeForSearch(topicSearchQuery);
+        if (!normalizedQuery) return hierarchicalTopics;
+
+        const matchingIds = new Set<string>();
+        const parentContextIds = new Set<string>();
+
+        hierarchicalTopics.forEach(item => {
+            const haystack = normalizeForSearch(`${item.displayNumber} ${item.cleanName} ${item.name}`);
+            if (haystack.includes(normalizedQuery)) {
+                matchingIds.add(item.id);
+                if (item.isSubtopic && item.parentId) {
+                    parentContextIds.add(item.parentId);
+                }
+            }
+        });
+
+        return hierarchicalTopics.filter(
+            item => matchingIds.has(item.id) || parentContextIds.has(item.id)
+        );
+    }, [hierarchicalTopics, topicSearchQuery, normalizeForSearch]);
+
+    const selectedTopicDisplay = React.useMemo(() => {
+        if (!selectedTopicId) return 'Sem tópico específico';
+        const match = hierarchicalTopics.find(t => t.id === selectedTopicId);
+        return match ? match.fullLabel : 'Sem tópico específico';
+    }, [selectedTopicId, hierarchicalTopics]);
+
+    React.useEffect(() => {
+        if (!isTopicDropdownOpen) {
+            setTopicSearchQuery('');
+            return;
+        }
+
+        const focusTimer = setTimeout(() => {
+            topicSearchInputRef.current?.focus();
+            topicDropdownRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }, 20);
+
+        const handleClickOutside = (event: MouseEvent) => {
+            if (
+                topicComboboxRef.current &&
+                !topicComboboxRef.current.contains(event.target as Node)
+            ) {
+                setIsTopicDropdownOpen(false);
+            }
+        };
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                event.stopPropagation();
+                setIsTopicDropdownOpen(false);
+            }
+        };
+
+        document.addEventListener('mousedown', handleClickOutside);
+        document.addEventListener('keydown', handleKeyDown, true);
+        return () => {
+            clearTimeout(focusTimer);
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('keydown', handleKeyDown, true);
+        };
+    }, [isTopicDropdownOpen]);
+
     React.useEffect(() => {
         if (isOpen) {
             if (blockToEdit) {
                 const disc = allDisciplines.find(d => d.id === blockToEdit.discipline_id);
-                setSelectedPlanId(disc?.planId || '');
+                setSelectedPlanId(disc?.planId || blockToEdit.plan_id || '');
                 
                 if (blockToEdit.name?.startsWith('⭐ ')) {
                     const specialName = blockToEdit.name.replace('⭐ ', '');
@@ -92,7 +194,8 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                 
                 setRepeatDays([]); 
             } else {
-                setSelectedPlanId(plans.length > 0 ? plans[0].id : '');
+                const hasValidDefault = Boolean(defaultPlanId && plans.some(p => p.id === defaultPlanId));
+                setSelectedPlanId(hasValidDefault ? defaultPlanId! : (plans.length > 0 ? plans[0].id : ''));
                 setSelectedDisciplineId('');
                 setSelectedTopicId('');
                 setDuration(60);
@@ -101,8 +204,10 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                 setObservations('');
                 setRepeatDays([]);
             }
+            setIsTopicDropdownOpen(false);
+            setTopicSearchQuery('');
         }
-    }, [isOpen, blockToEdit, plans, allDisciplines]);
+    }, [isOpen, blockToEdit, plans, allDisciplines, defaultPlanId]);
 
     if (!isOpen) return null;
 
@@ -118,9 +223,24 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
         );
     };
 
+    const handlePlanChange = (planId: string) => {
+        setSelectedPlanId(planId);
+        if (selectedDisciplineId && !selectedDisciplineId.startsWith('special')) {
+            const currentDisc = allDisciplines.find(d => d.id === selectedDisciplineId);
+            if (planId && currentDisc?.planId !== planId) {
+                setSelectedDisciplineId('');
+                setSelectedTopicId('');
+                setIsTopicDropdownOpen(false);
+                setTopicSearchQuery('');
+            }
+        }
+    };
+
     const handleDisciplineChange = (disciplineId: string) => {
         setSelectedDisciplineId(disciplineId);
         setSelectedTopicId('');
+        setIsTopicDropdownOpen(false);
+        setTopicSearchQuery('');
     };
 
     const handleSave = () => {
@@ -184,7 +304,7 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                         <label className="block text-xs font-bold text-emerald-400 uppercase mb-2">Plano de Estudo</label>
                         <select 
                             value={selectedPlanId} 
-                            onChange={e => setSelectedPlanId(e.target.value)}
+                            onChange={e => handlePlanChange(e.target.value)}
                             className="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-emerald-500 outline-none"
                         >
                             <option value="">Todos os Planos</option>
@@ -216,19 +336,154 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                     </div>
 
                     {!selectedDisciplineId.startsWith('special') && (
-                        <div>
+                        <div className="relative" ref={topicComboboxRef}>
                             <label className="block text-xs font-bold text-emerald-400 uppercase mb-2">Tópico (Opcional)</label>
-                            <select 
-                                value={selectedTopicId} 
-                                onChange={e => setSelectedTopicId(e.target.value)}
+                            <button
+                                type="button"
                                 disabled={!selectedDisciplineId || availableTopics.length === 0}
-                                className="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-emerald-500 outline-none disabled:opacity-50"
+                                onClick={() => setIsTopicDropdownOpen(prev => !prev)}
+                                aria-haspopup="listbox"
+                                aria-expanded={isTopicDropdownOpen}
+                                className={`w-full bg-slate-800/80 border rounded-lg px-3.5 py-2.5 text-sm text-left flex items-center justify-between gap-2 transition-colors outline-none disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+                                    isTopicDropdownOpen
+                                        ? 'border-emerald-500 ring-1 ring-emerald-500/30'
+                                        : 'border-slate-700 hover:border-slate-600'
+                                }`}
                             >
-                                <option value="">Sem tópico específico</option>
-                                {availableTopics.map(t => (
-                                    <option key={t.id} value={t.id}>{t.name}</option>
-                                ))}
-                            </select>
+                                <span
+                                    className={`truncate min-w-0 flex-1 ${
+                                        selectedTopicId ? 'text-slate-100' : 'text-slate-400'
+                                    }`}
+                                    title={selectedTopicDisplay}
+                                >
+                                    {!selectedDisciplineId
+                                        ? 'Selecione uma disciplina primeiro'
+                                        : availableTopics.length === 0
+                                        ? 'Nenhum tópico cadastrado'
+                                        : selectedTopicDisplay}
+                                </span>
+                                <ChevronDown
+                                    className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                                        isTopicDropdownOpen ? 'rotate-180 text-emerald-400' : ''
+                                    }`}
+                                />
+                            </button>
+
+                            {isTopicDropdownOpen && (
+                                <div
+                                    ref={topicDropdownRef}
+                                    className="absolute left-0 right-0 top-full mt-1.5 w-full max-w-full bg-slate-800 border border-emerald-500/50 rounded-lg shadow-2xl overflow-hidden z-50"
+                                >
+                                    {/* Busca instantânea fixa no topo */}
+                                    <div className="p-2 border-b border-slate-700/80 bg-slate-900/60">
+                                        <div className="relative flex items-center">
+                                            <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5" />
+                                            <input
+                                                ref={topicSearchInputRef}
+                                                type="text"
+                                                value={topicSearchQuery}
+                                                onChange={(e) => setTopicSearchQuery(e.target.value)}
+                                                placeholder="Buscar tópico ou número..."
+                                                aria-label="Buscar tópico ou número"
+                                                className="w-full bg-slate-800 border border-slate-700 rounded-md pl-8 pr-7 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                                            />
+                                            {topicSearchQuery && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setTopicSearchQuery('');
+                                                        topicSearchInputRef.current?.focus();
+                                                    }}
+                                                    aria-label="Limpar busca de tópico"
+                                                    className="absolute right-2 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
+                                                >
+                                                    <X className="w-3.5 h-3.5" />
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Lista hierárquica, numerada e selecionável */}
+                                    <div
+                                        role="listbox"
+                                        aria-label="Lista de tópicos"
+                                        className="max-h-64 overflow-y-auto overflow-x-hidden py-1 custom-scrollbar"
+                                    >
+                                        <button
+                                            type="button"
+                                            role="option"
+                                            aria-selected={!selectedTopicId}
+                                            onClick={() => {
+                                                setSelectedTopicId('');
+                                                setIsTopicDropdownOpen(false);
+                                            }}
+                                            className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs sm:text-sm transition-colors cursor-pointer border-b border-slate-700/50 ${
+                                                !selectedTopicId
+                                                    ? 'bg-emerald-500/15 text-emerald-300 font-medium'
+                                                    : 'text-slate-400 hover:bg-slate-700/60 hover:text-slate-200'
+                                            }`}
+                                        >
+                                            <span className="italic">Sem tópico específico</span>
+                                            {!selectedTopicId && (
+                                                <Check className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                                            )}
+                                        </button>
+
+                                        {filteredHierarchicalTopics.length === 0 ? (
+                                            <div className="px-3 py-6 text-center text-xs text-slate-400">
+                                                Nenhum tópico encontrado.
+                                            </div>
+                                        ) : (
+                                            filteredHierarchicalTopics.map(item => {
+                                                const isSelected = selectedTopicId === item.id;
+                                                return (
+                                                    <button
+                                                        key={item.id}
+                                                        type="button"
+                                                        role="option"
+                                                        aria-selected={isSelected}
+                                                        onClick={() => {
+                                                            setSelectedTopicId(item.id);
+                                                            setIsTopicDropdownOpen(false);
+                                                        }}
+                                                        className={`w-full text-left flex items-start justify-between gap-2 transition-colors cursor-pointer ${
+                                                            item.isSubtopic
+                                                                ? 'pl-7 pr-3 py-1.5 border-l-2 border-slate-700/70 ml-3 w-[calc(100%-0.75rem)]'
+                                                                : 'px-3 py-2'
+                                                        } ${
+                                                            isSelected
+                                                                ? 'bg-emerald-500/15 text-emerald-200'
+                                                                : 'hover:bg-slate-700/60'
+                                                        }`}
+                                                    >
+                                                        <span
+                                                            className={`break-words whitespace-normal leading-snug min-w-0 flex-1 ${
+                                                                item.isSubtopic
+                                                                    ? 'text-xs text-slate-300'
+                                                                    : 'text-xs sm:text-sm font-medium text-slate-100'
+                                                            } ${isSelected ? 'text-emerald-200' : ''}`}
+                                                        >
+                                                            <span
+                                                                className={`mr-1.5 font-semibold ${
+                                                                    item.isSubtopic
+                                                                        ? 'text-emerald-400/80'
+                                                                        : 'text-emerald-400'
+                                                                }`}
+                                                            >
+                                                                {item.displayNumber}
+                                                            </span>
+                                                            {item.cleanName}
+                                                        </span>
+                                                        {isSelected && (
+                                                            <Check className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0 mt-0.5" />
+                                                        )}
+                                                    </button>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
 
