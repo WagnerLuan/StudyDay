@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from 'react';
-import { ChevronDown, Search, Check, X, RefreshCw, Layers, ClipboardCheck, BookOpen } from 'lucide-react';
+import { ChevronDown, Search, Check, X, RefreshCw, Layers, ClipboardCheck, BookOpen, Clock } from 'lucide-react';
 import { XIcon, CheckIcon } from '../constants';
 import { StudyPlan, Discipline, StudyBlock } from '../types';
 import { sortTopics, computeHierarchicalNumbers, detectSubtopicFromLine, stripTopicPrefix } from '../src/utils/topicUtils';
@@ -34,11 +34,98 @@ const SPECIAL_OPTIONS = [
     { id: 'special_simulado', name: 'Revisão de Simulado', Icon: ClipboardCheck },
 ] as const;
 
+const DURATION_PRESETS = [
+    { label: '30m', value: '00:30', minutes: 30 },
+    { label: '45m', value: '00:45', minutes: 45 },
+    { label: '1h', value: '01:00', minutes: 60 },
+    { label: '1h30', value: '01:30', minutes: 90 },
+    { label: '2h', value: '02:00', minutes: 120 },
+] as const;
+
+const formatMinutesToHHMM = (totalMinutes: number): string => {
+    const safe = Math.max(0, Math.floor(Number(totalMinutes) || 0));
+    const hours = Math.floor(safe / 60);
+    const minutes = safe % 60;
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+};
+
+const parseDurationInputToMinutes = (raw: string): number => {
+    const trimmed = raw.trim();
+    if (!trimmed) return 0;
+
+    if (trimmed.includes(':')) {
+        const [rawH = '0', rawM = '0'] = trimmed.split(':');
+        const h = Number(rawH.replace(/\D/g, '') || '0');
+        const m = Number(rawM.replace(/\D/g, '') || '0');
+        if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || m < 0 || m > 59) {
+            return 0;
+        }
+        return h * 60 + m;
+    }
+
+    const digits = trimmed.replace(/\D/g, '');
+    if (!digits) return 0;
+    if (digits.length <= 2) {
+        const m = Number(digits);
+        return m >= 0 && m <= 59 ? m : 0;
+    }
+    const h = Number(digits.slice(0, digits.length - 2));
+    const m = Number(digits.slice(-2));
+    if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || m < 0 || m > 59) {
+        return 0;
+    }
+    return h * 60 + m;
+};
+
+const applyDurationMask = (raw: string): string => {
+    if (raw.includes(':')) {
+        const parts = raw.split(':');
+        const h = (parts[0] || '').replace(/\D/g, '').slice(0, 2);
+        let m = (parts[1] || '').replace(/\D/g, '').slice(0, 2);
+        if (m.length === 2 && Number(m) > 59) {
+            m = '59';
+        }
+        return `${h}:${m}`;
+    }
+
+    const digits = raw.replace(/\D/g, '').slice(0, 4);
+    if (digits.length <= 2) return digits;
+    const h = digits.slice(0, digits.length - 2);
+    let m = digits.slice(-2);
+    if (Number(m) > 59) {
+        m = '59';
+    }
+    return `${h}:${m}`;
+};
+
+const normalizeDurationOnBlur = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '00:00';
+
+    if (trimmed.includes(':')) {
+        const [rawH = '', rawM = ''] = trimmed.split(':');
+        const hNum = Number(rawH.replace(/\D/g, '') || '0');
+        let mNum = Number(rawM.replace(/\D/g, '') || '0');
+        if (mNum > 59) mNum = 59;
+        return `${String(Math.min(99, Math.max(0, hNum))).padStart(2, '0')}:${String(Math.max(0, mNum)).padStart(2, '0')}`;
+    }
+
+    const digits = trimmed.replace(/\D/g, '');
+    if (!digits) return '00:00';
+    if (digits.length <= 2) {
+        const mNum = Math.min(59, Number(digits));
+        return `00:${String(mNum).padStart(2, '0')}`;
+    }
+    const hNum = Math.min(99, Number(digits.slice(0, digits.length - 2)));
+    const mNum = Math.min(59, Number(digits.slice(-2)));
+    return `${String(hNum).padStart(2, '0')}:${String(mNum).padStart(2, '0')}`;
+};
+
 const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, plans, dayOfWeek, selectedDateStr, blockToEdit, defaultPlanId }) => {
     const [selectedPlanId, setSelectedPlanId] = React.useState('');
     const [selectedDisciplineId, setSelectedDisciplineId] = React.useState('');
     const [selectedTopicId, setSelectedTopicId] = React.useState('');
-    const [duration, setDuration] = React.useState(60);
+    const [duration, setDuration] = React.useState('00:50');
     const [startTime, setStartTime] = React.useState('');
     const [selectedCategories, setSelectedCategories] = React.useState<string[]>(['Teoria']);
     const [observations, setObservations] = React.useState('');
@@ -242,7 +329,7 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                 }
 
                 setSelectedTopicId(blockToEdit.topic_id || '');
-                setDuration(blockToEdit.duration_minutes);
+                setDuration(formatMinutesToHHMM(blockToEdit.duration_minutes));
                 setStartTime(blockToEdit.start_time || '');
                 
                 if (Array.isArray(blockToEdit.type)) {
@@ -264,7 +351,7 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                 setSelectedPlanId(hasValidDefault ? defaultPlanId! : (plans.length > 0 ? plans[0].id : ''));
                 setSelectedDisciplineId('');
                 setSelectedTopicId('');
-                setDuration(60);
+                setDuration('00:50');
                 setStartTime('');
                 setSelectedCategories(['Teoria']);
                 setObservations('');
@@ -322,6 +409,11 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
             alert('Selecione pelo menos uma categoria.');
             return;
         }
+        const durationMinutes = parseDurationInputToMinutes(duration);
+        if (durationMinutes <= 0) {
+            alert('Por favor, informe uma duração válida maior que 00:00.');
+            return;
+        }
 
         const isSpecial = SPECIAL_OPTIONS.some(opt => opt.id === selectedDisciplineId);
         let finalDisciplineId = selectedDisciplineId;
@@ -350,7 +442,7 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
             topic_id: finalTopicId || undefined,
             topic_name: finalTopicName,
             plan_id: selectedPlanId || undefined,
-            duration_minutes: duration,
+            duration_minutes: durationMinutes,
             start_time: startTime || undefined,
             type: selectedCategories,
             name: finalName,
@@ -712,23 +804,51 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                         </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-2 gap-4 items-start">
                         <div>
-                            <label className="block text-xs font-bold text-emerald-400 uppercase mb-2">Duração (minutos)</label>
-                            <input 
-                                type="number" 
-                                value={duration} 
-                                onChange={e => setDuration(Number(e.target.value))}
-                                className="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-emerald-500 outline-none"
-                            />
+                            <label htmlFor="block-duration-input" className="block text-xs font-bold text-emerald-400 uppercase mb-2">Duração</label>
+                            <div className="relative">
+                                <input
+                                    id="block-duration-input"
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={duration}
+                                    onChange={e => setDuration(applyDurationMask(e.target.value))}
+                                    onBlur={() => setDuration(prev => normalizeDurationOnBlur(prev))}
+                                    placeholder="00:50"
+                                    maxLength={5}
+                                    className="w-full bg-slate-800/80 border border-slate-700 rounded-lg px-3.5 py-2.5 pr-10 text-sm font-mono text-slate-100 placeholder:text-slate-500 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition-colors"
+                                />
+                                <Clock className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 mt-2">
+                                {DURATION_PRESETS.map(preset => {
+                                    const isActive = parseDurationInputToMinutes(duration) === preset.minutes && normalizeDurationOnBlur(duration) === preset.value;
+                                    return (
+                                        <button
+                                            key={preset.label}
+                                            type="button"
+                                            onClick={() => setDuration(preset.value)}
+                                            className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors cursor-pointer ${
+                                                isActive
+                                                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 font-semibold'
+                                                    : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-600'
+                                            }`}
+                                        >
+                                            {preset.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         </div>
                         <div>
-                            <label className="block text-xs font-bold text-emerald-400 uppercase mb-2">Horário (Opcional)</label>
-                            <input 
-                                type="time" 
-                                value={startTime} 
+                            <label htmlFor="block-start-time-input" className="block text-xs font-bold text-emerald-400 uppercase mb-2">Horário (Opcional)</label>
+                            <input
+                                id="block-start-time-input"
+                                type="time"
+                                value={startTime}
                                 onChange={e => setStartTime(e.target.value)}
-                                className="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-emerald-500 outline-none"
+                                className="w-full bg-slate-800/80 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-slate-100 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition-colors"
                             />
                         </div>
                     </div>
