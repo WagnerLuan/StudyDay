@@ -5,6 +5,7 @@ import { ChevronDown, Search, Check, X, RefreshCw, Layers, ClipboardCheck, BookO
 import { XIcon, CheckIcon } from '../constants';
 import { StudyPlan, Discipline, StudyBlock } from '../types';
 import { sortTopics, computeHierarchicalNumbers, detectSubtopicFromLine, stripTopicPrefix } from '../src/utils/topicUtils';
+import { formatarDuracaoHHMM } from '../src/utils/timeUtils';
 
 interface AddBlockModalProps {
     isOpen: boolean;
@@ -41,13 +42,6 @@ const DURATION_PRESETS = [
     { label: '1h30', value: '01:30', minutes: 90 },
     { label: '2h', value: '02:00', minutes: 120 },
 ] as const;
-
-const formatMinutesToHHMM = (totalMinutes: number): string => {
-    const safe = Math.max(0, Math.floor(Number(totalMinutes) || 0));
-    const hours = Math.floor(safe / 60);
-    const minutes = safe % 60;
-    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
-};
 
 const parseDurationInputToMinutes = (raw: string): number => {
     const trimmed = raw.trim();
@@ -329,7 +323,7 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                 }
 
                 setSelectedTopicId(blockToEdit.topic_id || '');
-                setDuration(formatMinutesToHHMM(blockToEdit.duration_minutes));
+                setDuration(formatarDuracaoHHMM(blockToEdit.duration_minutes));
                 setStartTime(blockToEdit.start_time || '');
                 
                 if (Array.isArray(blockToEdit.type)) {

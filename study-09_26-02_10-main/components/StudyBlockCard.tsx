@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { StudyBlock, Discipline } from '../types';
 import { ClockIcon, CheckIcon, XMarkIcon } from '../constants';
+import { formatarDuracaoHHMM } from '../src/utils/timeUtils';
 
 interface StudyBlockCardProps {
     block: StudyBlock;
@@ -98,7 +99,7 @@ const StudyBlockCard: React.FC<StudyBlockCardProps> = ({ block, discipline, onCl
                     <ClockIcon className={`w-3.5 h-3.5 flex-shrink-0 ${
                         isCompletedOnDate ? 'text-emerald-400' : isMissed ? 'text-red-400' : 'text-emerald-500'
                     }`} />
-                    <span className="whitespace-nowrap">{block.duration_minutes} min</span>
+                    <span className="whitespace-nowrap font-mono">{formatarDuracaoHHMM(block.duration_minutes)}</span>
                 </div>
                 {block.start_time && (
                     <div className={`px-2 py-0.5 rounded-md border text-[10px] font-mono font-medium whitespace-nowrap ${

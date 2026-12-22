@@ -4,6 +4,7 @@ import * as React from 'react';
 import { XIcon, ClockIcon, CalendarIcon, EditIcon, TrashIcon, CheckIcon, XMarkIcon, FileTextIcon, LinkIcon } from '../constants';
 import { StudyBlock, Discipline } from '../types';
 import CopyBlockModal from './CopyBlockModal';
+import { formatarDuracaoHHMM } from '../src/utils/timeUtils';
 
 interface BlockDetailModalProps {
     isOpen: boolean;
@@ -121,9 +122,9 @@ const BlockDetailModal: React.FC<BlockDetailModalProps> = ({ isOpen, onClose, bl
                     <div className="grid grid-cols-2 gap-4 px-6 mt-4">
                         <div className="bg-gray-700/50 p-4 rounded-xl border border-gray-600">
                             <p className="text-gray-400 text-[10px] font-bold uppercase mb-1">Duração</p>
-                            <div className="flex items-center gap-2 text-xl font-bold text-white">
+                            <div className="flex items-center gap-2 text-xl font-bold font-mono text-white">
                                 <ClockIcon className="w-5 h-5 text-emerald-500" />
-                                {block.duration_minutes} min
+                                {formatarDuracaoHHMM(block.duration_minutes)}
                             </div>
                         </div>
                         <div className="bg-gray-700/50 p-4 rounded-xl border border-gray-600">

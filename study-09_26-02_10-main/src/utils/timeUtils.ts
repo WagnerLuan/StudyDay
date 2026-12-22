@@ -18,3 +18,10 @@ export const parseTimeToMinutes = (timeStr: string): number => {
     if (mMatch) minutes = parseInt(mMatch[1], 10);
     return hours * 60 + minutes;
 };
+
+export const formatarDuracaoHHMM = (totalMinutes: number): string => {
+    const safe = Math.max(0, Math.floor(Number(totalMinutes) || 0));
+    const hours = Math.floor(safe / 60);
+    const minutes = safe % 60;
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+};
