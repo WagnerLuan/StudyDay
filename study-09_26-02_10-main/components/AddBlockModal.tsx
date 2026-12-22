@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from 'react';
-import { ChevronDown, Search, Check, X } from 'lucide-react';
+import { ChevronDown, Search, Check, X, RefreshCw, Layers, ClipboardCheck, BookOpen } from 'lucide-react';
 import { XIcon, CheckIcon } from '../constants';
 import { StudyPlan, Discipline, StudyBlock } from '../types';
 import { sortTopics, computeHierarchicalNumbers, detectSubtopicFromLine, stripTopicPrefix } from '../src/utils/topicUtils';
@@ -29,9 +29,10 @@ const WEEK_DAYS = [
 ];
 
 const SPECIAL_OPTIONS = [
-    { id: 'special_revisao', name: 'Revisão Geral' },
-    { id: 'special_todas', name: 'Todas as Disciplinas' }
-];
+    { id: 'special_revisao', name: 'Revisão Geral', Icon: RefreshCw },
+    { id: 'special_todas', name: 'Todas as Disciplinas', Icon: Layers },
+    { id: 'special_simulado', name: 'Revisão de Simulado', Icon: ClipboardCheck },
+] as const;
 
 const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, plans, dayOfWeek, selectedDateStr, blockToEdit, defaultPlanId }) => {
     const [selectedPlanId, setSelectedPlanId] = React.useState('');
@@ -42,6 +43,11 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
     const [selectedCategories, setSelectedCategories] = React.useState<string[]>(['Teoria']);
     const [observations, setObservations] = React.useState('');
     const [repeatDays, setRepeatDays] = React.useState<number[]>([]);
+    const [isDisciplineDropdownOpen, setIsDisciplineDropdownOpen] = React.useState(false);
+    const [disciplineSearchQuery, setDisciplineSearchQuery] = React.useState('');
+    const disciplineComboboxRef = React.useRef<HTMLDivElement>(null);
+    const disciplineSearchInputRef = React.useRef<HTMLInputElement>(null);
+    const disciplineDropdownRef = React.useRef<HTMLDivElement>(null);
     const [isTopicDropdownOpen, setIsTopicDropdownOpen] = React.useState(false);
     const [topicSearchQuery, setTopicSearchQuery] = React.useState('');
     const topicComboboxRef = React.useRef<HTMLDivElement>(null);
@@ -72,6 +78,66 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
             .replace(/[\u0300-\u036f]/g, '')
             .trim();
     }, []);
+
+    const filteredSpecialOptions = React.useMemo(() => {
+        const normalizedQuery = normalizeForSearch(disciplineSearchQuery);
+        if (!normalizedQuery) return SPECIAL_OPTIONS;
+        return SPECIAL_OPTIONS.filter(opt =>
+            normalizeForSearch(opt.name).includes(normalizedQuery)
+        );
+    }, [disciplineSearchQuery, normalizeForSearch]);
+
+    const filteredPlanDisciplinesForSearch = React.useMemo(() => {
+        const normalizedQuery = normalizeForSearch(disciplineSearchQuery);
+        if (!normalizedQuery) return filteredDisciplines;
+        return filteredDisciplines.filter(d => {
+            const haystack = selectedPlanId
+                ? normalizeForSearch(d.name)
+                : normalizeForSearch(`${d.name} ${d.planName}`);
+            return haystack.includes(normalizedQuery);
+        });
+    }, [filteredDisciplines, disciplineSearchQuery, normalizeForSearch, selectedPlanId]);
+
+    const selectedSpecialOption = React.useMemo(
+        () => SPECIAL_OPTIONS.find(opt => opt.id === selectedDisciplineId),
+        [selectedDisciplineId]
+    );
+
+    React.useEffect(() => {
+        if (!isDisciplineDropdownOpen) {
+            setDisciplineSearchQuery('');
+            return;
+        }
+
+        const focusTimer = setTimeout(() => {
+            disciplineSearchInputRef.current?.focus();
+            disciplineDropdownRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }, 20);
+
+        const handleClickOutside = (event: MouseEvent) => {
+            if (
+                disciplineComboboxRef.current &&
+                !disciplineComboboxRef.current.contains(event.target as Node)
+            ) {
+                setIsDisciplineDropdownOpen(false);
+            }
+        };
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                event.stopPropagation();
+                setIsDisciplineDropdownOpen(false);
+            }
+        };
+
+        document.addEventListener('mousedown', handleClickOutside);
+        document.addEventListener('keydown', handleKeyDown, true);
+        return () => {
+            clearTimeout(focusTimer);
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('keydown', handleKeyDown, true);
+        };
+    }, [isDisciplineDropdownOpen]);
 
     const hierarchicalTopics = React.useMemo(() => {
         const ordered = sortTopics(availableTopics).map(t => ({
@@ -204,6 +270,8 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                 setObservations('');
                 setRepeatDays([]);
             }
+            setIsDisciplineDropdownOpen(false);
+            setDisciplineSearchQuery('');
             setIsTopicDropdownOpen(false);
             setTopicSearchQuery('');
         }
@@ -239,6 +307,8 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
     const handleDisciplineChange = (disciplineId: string) => {
         setSelectedDisciplineId(disciplineId);
         setSelectedTopicId('');
+        setIsDisciplineDropdownOpen(false);
+        setDisciplineSearchQuery('');
         setIsTopicDropdownOpen(false);
         setTopicSearchQuery('');
     };
@@ -312,27 +382,179 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                         </select>
                     </div>
 
-                    <div>
+                    <div className="relative" ref={disciplineComboboxRef}>
                         <label className="block text-xs font-bold text-emerald-400 uppercase mb-2">Disciplina / Atividade</label>
-                        <select 
-                            value={selectedDisciplineId} 
-                            onChange={e => handleDisciplineChange(e.target.value)}
-                            className="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-emerald-500 outline-none"
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setIsTopicDropdownOpen(false);
+                                setIsDisciplineDropdownOpen(prev => !prev);
+                            }}
+                            aria-haspopup="listbox"
+                            aria-expanded={isDisciplineDropdownOpen}
+                            className={`w-full bg-slate-800/80 border rounded-lg px-3.5 py-2.5 text-sm text-left flex items-center justify-between gap-2 transition-colors outline-none cursor-pointer ${
+                                isDisciplineDropdownOpen
+                                    ? 'border-emerald-500 ring-1 ring-emerald-500/30'
+                                    : 'border-slate-700 hover:border-slate-600'
+                            }`}
                         >
-                            <option value="" disabled>Selecione uma opção</option>
-                            
-                            <optgroup label="Opções Especiais">
-                                {SPECIAL_OPTIONS.map(opt => (
-                                    <option key={opt.id} value={opt.id}>{opt.name}</option>
-                                ))}
-                            </optgroup>
+                            <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                                {selectedSpecialOption ? (
+                                    <>
+                                        <selectedSpecialOption.Icon className="w-4 h-4 text-emerald-400 shrink-0" />
+                                        <span className="truncate text-slate-100">{selectedSpecialOption.name}</span>
+                                    </>
+                                ) : selectedDiscipline ? (
+                                    <>
+                                        <BookOpen className="w-4 h-4 text-slate-400 shrink-0" />
+                                        <span className="truncate text-slate-100">
+                                            {selectedDiscipline.name}
+                                            {!selectedPlanId && (
+                                                <span className="text-slate-400 font-normal"> ({selectedDiscipline.planName})</span>
+                                            )}
+                                        </span>
+                                    </>
+                                ) : (
+                                    <span className="truncate text-slate-400">Selecione uma opção</span>
+                                )}
+                            </span>
+                            <ChevronDown
+                                className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                                    isDisciplineDropdownOpen ? 'rotate-180 text-emerald-400' : ''
+                                }`}
+                            />
+                        </button>
 
-                            <optgroup label="Matérias do Plano">
-                                {filteredDisciplines.map(d => (
-                                    <option key={d.id} value={d.id}>{d.name} ({d.planName})</option>
-                                ))}
-                            </optgroup>
-                        </select>
+                        {isDisciplineDropdownOpen && (
+                            <div
+                                ref={disciplineDropdownRef}
+                                className="absolute left-0 right-0 top-full mt-1.5 w-full max-w-full bg-slate-800 border border-emerald-500/50 rounded-lg shadow-2xl overflow-hidden z-50"
+                            >
+                                <div className="p-2 border-b border-slate-700/80 bg-slate-900/60">
+                                    <div className="relative flex items-center">
+                                        <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5" />
+                                        <input
+                                            ref={disciplineSearchInputRef}
+                                            type="text"
+                                            value={disciplineSearchQuery}
+                                            onChange={(e) => setDisciplineSearchQuery(e.target.value)}
+                                            placeholder="Buscar disciplina ou atividade..."
+                                            aria-label="Buscar disciplina ou atividade"
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-md pl-8 pr-7 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                                        />
+                                        {disciplineSearchQuery && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setDisciplineSearchQuery('');
+                                                    disciplineSearchInputRef.current?.focus();
+                                                }}
+                                                aria-label="Limpar busca de disciplina"
+                                                className="absolute right-2 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
+                                            >
+                                                <X className="w-3.5 h-3.5" />
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div
+                                    role="listbox"
+                                    aria-label="Lista de disciplinas e atividades"
+                                    className="max-h-64 overflow-y-auto overflow-x-hidden py-1 custom-scrollbar"
+                                >
+                                    {filteredSpecialOptions.length === 0 && filteredPlanDisciplinesForSearch.length === 0 ? (
+                                        <div className="px-3 py-6 text-center text-xs text-slate-400">
+                                            Nenhuma disciplina ou atividade encontrada.
+                                        </div>
+                                    ) : (
+                                        <>
+                                            {filteredSpecialOptions.length > 0 && (
+                                                <div className={filteredPlanDisciplinesForSearch.length > 0 ? 'border-b border-slate-700/60 pb-1 mb-1' : ''}>
+                                                    <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                        Opções Especiais
+                                                    </div>
+                                                    {filteredSpecialOptions.map(opt => {
+                                                        const isSelected = selectedDisciplineId === opt.id;
+                                                        const Icon = opt.Icon;
+                                                        return (
+                                                            <button
+                                                                key={opt.id}
+                                                                type="button"
+                                                                role="option"
+                                                                aria-selected={isSelected}
+                                                                onClick={() => handleDisciplineChange(opt.id)}
+                                                                className={`w-full px-3 py-2 text-left flex items-start justify-between gap-2 transition-colors cursor-pointer ${
+                                                                    isSelected
+                                                                        ? 'bg-emerald-500/15 text-emerald-200'
+                                                                        : 'text-slate-200 hover:bg-slate-700/60'
+                                                                }`}
+                                                            >
+                                                                <span className="flex items-start gap-2.5 min-w-0 flex-1">
+                                                                    <Icon
+                                                                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                                                            isSelected ? 'text-emerald-400' : 'text-emerald-400/80'
+                                                                        }`}
+                                                                    />
+                                                                    <span className="text-xs sm:text-sm font-medium whitespace-normal break-words leading-snug">
+                                                                        {opt.name}
+                                                                    </span>
+                                                                </span>
+                                                                {isSelected && (
+                                                                    <Check className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0 mt-0.5" />
+                                                                )}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+
+                                            {filteredPlanDisciplinesForSearch.length > 0 && (
+                                                <div>
+                                                    <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                        Matérias do Plano
+                                                    </div>
+                                                    {filteredPlanDisciplinesForSearch.map(d => {
+                                                        const isSelected = selectedDisciplineId === d.id;
+                                                        return (
+                                                            <button
+                                                                key={d.id}
+                                                                type="button"
+                                                                role="option"
+                                                                aria-selected={isSelected}
+                                                                onClick={() => handleDisciplineChange(d.id)}
+                                                                className={`w-full px-3 py-2 text-left flex items-start justify-between gap-2 transition-colors cursor-pointer ${
+                                                                    isSelected
+                                                                        ? 'bg-emerald-500/15 text-emerald-200'
+                                                                        : 'text-slate-200 hover:bg-slate-700/60'
+                                                                }`}
+                                                            >
+                                                                <span className="flex items-start gap-2.5 min-w-0 flex-1">
+                                                                    <BookOpen className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                                                                    <span className="text-xs sm:text-sm whitespace-normal break-words leading-snug min-w-0">
+                                                                        <span className={isSelected ? 'font-medium text-emerald-200' : 'text-slate-200'}>
+                                                                            {d.name}
+                                                                        </span>
+                                                                        {!selectedPlanId && (
+                                                                            <span className="text-slate-400 text-xs font-normal ml-1">
+                                                                                ({d.planName})
+                                                                            </span>
+                                                                        )}
+                                                                    </span>
+                                                                </span>
+                                                                {isSelected && (
+                                                                    <Check className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0 mt-0.5" />
+                                                                )}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     {!selectedDisciplineId.startsWith('special') && (
@@ -341,7 +563,10 @@ const AddBlockModal: React.FC<AddBlockModalProps> = ({ isOpen, onClose, onSave, 
                             <button
                                 type="button"
                                 disabled={!selectedDisciplineId || availableTopics.length === 0}
-                                onClick={() => setIsTopicDropdownOpen(prev => !prev)}
+                                onClick={() => {
+                                    setIsDisciplineDropdownOpen(false);
+                                    setIsTopicDropdownOpen(prev => !prev);
+                                }}
                                 aria-haspopup="listbox"
                                 aria-expanded={isTopicDropdownOpen}
                                 className={`w-full bg-slate-800/80 border rounded-lg px-3.5 py-2.5 text-sm text-left flex items-center justify-between gap-2 transition-colors outline-none disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
