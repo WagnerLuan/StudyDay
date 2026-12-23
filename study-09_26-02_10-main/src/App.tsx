@@ -1271,6 +1271,47 @@ const App: React.FC = () => {
     finally { dismissToast(loadingToastId); }
   };
 
+  const handleMoveStudyBlock = async (
+    blockId: string,
+    targetDate: string,
+    targetDayOfWeek: number,
+    mode: 'single' | 'series' = 'single'
+  ) => {
+    if (!session?.user?.id) return;
+    const originalBlock = studyBlocks.find(b => b.id === blockId);
+    if (!originalBlock) return;
+
+    const nextSpecificDate = mode === 'series' ? null : targetDate;
+
+    setStudyBlocks(prev =>
+        prev.map(b =>
+            b.id === blockId
+                ? {
+                    ...b,
+                    day_of_week: targetDayOfWeek,
+                    specific_date: nextSpecificDate === null ? undefined : nextSpecificDate,
+                }
+                : b
+        )
+    );
+
+    try {
+        const { error } = await supabase
+            .from('study_blocks')
+            .update({
+                day_of_week: targetDayOfWeek,
+                specific_date: nextSpecificDate,
+            })
+            .eq('id', blockId)
+            .eq('user_id', session.user.id);
+        if (error) throw error;
+        showSuccess(mode === 'series' ? "Série semanal movida!" : "Bloco movido!");
+    } catch (e: any) {
+        setStudyBlocks(prev => prev.map(b => (b.id === blockId ? originalBlock : b)));
+        showError("Erro ao mover bloco: " + (e?.message || "Tente novamente."));
+    }
+  };
+
   const handleCompleteStudyBlock = (block: StudyBlock, date: string) => {
     const plan = plans.find(p => p.id === block.plan_id) || plans.find(p => p.disciplines.some(d => d.id === block.discipline_id)) || plans[0];
     const disc = plan?.disciplines.find(d => d.id === block.discipline_id);
@@ -1621,7 +1662,7 @@ const App: React.FC = () => {
       case 'materias': return <DisciplinesPage plans={plans} onViewDiscipline={(pid, did) => { setSelectedDisciplineInfo({ planId: pid, disciplineId: did }); setCurrentPage('disciplineDetail'); }} onEditDiscipline={(pid, did) => { setEditingDiscipline({ planId: pid, discipline: plans.find(p => p.id === pid)!.disciplines.find(d => d.id === did)! }); setDisciplineModalOpen(true); }} onDeleteDiscipline={(pid, did) => { setDisciplineToDelete({ planId: pid, disciplineId: did }); setDisciplineDeleteModalOpen(true); }} selectedFilterPlanIds={selectedFilterPlanIds} onSelectPlans={setSelectedFilterPlanIds} />;
       case 'edital': return <EditalPage plans={plans} onUpdateTopic={handleUpdateTopic} onAddLog={(p, d, t) => { setLogModalOpen(true); setLogModalContext({ plan: p, discipline: d, topic: t, source: 'edital' }); }} onGenericAddLog={() => { setLogModalContext({ plan: plans[0], discipline: null }); setLogModalOpen(true); }} selectedFilterPlanIds={selectedFilterPlanIds} onSelectPlans={setSelectedFilterPlanIds} targetDisciplineId={targetDisciplineForEdital} targetTopicId={targetTopicForEdital} onClearTargetParams={() => { setTargetDisciplineForEdital(null); setTargetTopicForEdital(null); }} />;
       case 'planejamento': return <PlanejamentoPage plans={plans} onRegisterManualStudy={(pid, did) => { setLogModalContext({ plan: plans.find(p => p.id === pid)!, discipline: plans.find(p => p.id === pid)!.disciplines.find(d => d.id === did)! }); setLogModalOpen(true); }} onStartStudy={s => { startTimer({ planId: s.planId, disciplineId: s.disciplineId, topicId: null }, 'cronometro', s.totalTime * 60); setTimerModalOpen(true); }} onNavigate={setCurrentPage} generatedCycles={allCycles} onGenerateCycle={handleGenerateCycle} onSaveManualCycle={handleSaveManualCycle} onRemoveCycle={async (id) => { await supabase.from('generated_cycles').delete().eq('plan_id', id); await fetchPlans(session!.user.id); }} onStartNextCycle={handleStartNextCycle} onEditCycle={id => { setPlanIdToEditCycle(id); setIsEditCycleSessionsModalOpen(true); }} onViewEdital={handleViewEditalFromPlanejamento} selectedFilterPlanIds={selectedFilterPlanIds} onSelectPlans={setSelectedFilterPlanIds} />;
-      case 'blocos': return <BlockPlanningPage plans={plans} blocks={studyBlocks} onSaveBlock={handleSaveStudyBlock} onDeleteBlock={handleDeleteStudyBlock} onCompleteBlock={handleCompleteStudyBlock} onClearWeek={handleClearWeekBlocks} onImportBlocks={handleImportStudyBlocks} selectedFilterPlanIds={selectedFilterPlanIds} onSelectPlans={setSelectedFilterPlanIds} />;
+      case 'blocos': return <BlockPlanningPage plans={plans} blocks={studyBlocks} onSaveBlock={handleSaveStudyBlock} onDeleteBlock={handleDeleteStudyBlock} onMoveBlock={handleMoveStudyBlock} onCompleteBlock={handleCompleteStudyBlock} onClearWeek={handleClearWeekBlocks} onImportBlocks={handleImportStudyBlocks} selectedFilterPlanIds={selectedFilterPlanIds} onSelectPlans={setSelectedFilterPlanIds} />;
       case 'caderno': return <NotesPage plans={plans} userId={session!.user.id} />;
       case 'flashcards': return <FlashcardsPage userId={session!.user.id} onStartReview={(deck) => { setActiveReviewDeck(deck); setIsFlashcardReviewOpen(true); }} />;
       case 'historico': return <HistoryPage plans={plans} onAddLogRequest={() => { setLogModalContext({ plan: plans[0], discipline: null }); setLogModalOpen(true); }} onEditLogRequest={(p, d, l) => { setLogModalContext({ plan: p, discipline: d, logToEdit: l }); setLogModalOpen(true); }} onDeleteLogRequest={(pid, did, lid) => { setLogToDelete({ planId: pid, disciplineId: did, logId: lid }); setLogDeleteModalOpen(true); }} onViewLogRequest={l => { setLogToView(l); setViewLogModalOpen(true); }} onViewTopicInEdital={handleViewEditalTopicFromHistory} selectedFilterPlanIds={selectedFilterPlanIds} onSelectPlans={setSelectedFilterPlanIds} />;

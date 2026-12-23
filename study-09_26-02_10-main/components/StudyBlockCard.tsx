@@ -12,9 +12,24 @@ interface StudyBlockCardProps {
     onComplete: () => void;
     isCompletedOnDate: boolean;
     isMissed: boolean;
+    isDragging?: boolean;
+    onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+    onDragEnd?: (e: React.DragEvent<HTMLDivElement>) => void;
 }
 
-const StudyBlockCard: React.FC<StudyBlockCardProps> = ({ block, discipline, onClick, onComplete, isCompletedOnDate, isMissed }) => {
+const StudyBlockCard: React.FC<StudyBlockCardProps> = ({
+    block,
+    discipline,
+    onClick,
+    onComplete,
+    isCompletedOnDate,
+    isMissed,
+    isDragging = false,
+    onDragStart,
+    onDragEnd,
+}) => {
+    const wasDraggedRef = React.useRef(false);
+
     // Função para limpar e formatar as categorias
     const categories = React.useMemo(() => {
         let rawType = block.type;
@@ -37,9 +52,38 @@ const StudyBlockCard: React.FC<StudyBlockCardProps> = ({ block, discipline, onCl
         return parsed.map(c => c.replace(/"/g, '')).filter(c => c !== '');
     }, [block.type]);
 
+    const handleDragStart = (e: React.DragEvent<HTMLDivElement>) => {
+        if (!onDragStart) return;
+        wasDraggedRef.current = true;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', block.id);
+        onDragStart(e);
+    };
+
+    const handleDragEnd = (e: React.DragEvent<HTMLDivElement>) => {
+        onDragEnd?.(e);
+        setTimeout(() => {
+            wasDraggedRef.current = false;
+        }, 0);
+    };
+
+    const handleClick = () => {
+        if (wasDraggedRef.current) {
+            return;
+        }
+        onClick();
+    };
+
     return (
-        <div 
-            className={`group relative p-3.5 rounded-xl border-l-[6px] shadow-md transition-all hover:scale-[1.02] hover:shadow-lg cursor-pointer flex flex-col gap-2.5 ${
+        <div
+            draggable={Boolean(onDragStart)}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            className={`group relative p-3.5 rounded-xl border-l-[6px] shadow-md transition-all cursor-grab active:cursor-grabbing select-none flex flex-col gap-2.5 ${
+                isDragging
+                    ? 'opacity-40 scale-[0.98]'
+                    : 'hover:scale-[1.02] hover:shadow-lg'
+            } ${
                 isCompletedOnDate 
                     ? 'bg-emerald-500/10 border-emerald-500/40 ring-1 ring-emerald-500/20' 
                     : isMissed
@@ -47,7 +91,7 @@ const StudyBlockCard: React.FC<StudyBlockCardProps> = ({ block, discipline, onCl
                         : 'bg-gray-800 border-gray-700 hover:border-gray-500'
             }`}
             style={{ borderLeftColor: discipline.color }}
-            onClick={onClick}
+            onClick={handleClick}
         >
             {/* Header: Discipline Name */}
             <div className="flex justify-between items-start gap-2">
@@ -123,9 +167,13 @@ const StudyBlockCard: React.FC<StudyBlockCardProps> = ({ block, discipline, onCl
 
             {/* Quick Action: Complete (Visible on Hover) */}
             {!isCompletedOnDate && (
-                <button 
+                <button
+                    type="button"
+                    draggable={false}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onDragStart={(e) => e.stopPropagation()}
                     onClick={(e) => { e.stopPropagation(); onComplete(); }}
-                    className="absolute -top-2 -right-2 hidden group-hover:flex items-center justify-center w-7 h-7 bg-emerald-500 text-white rounded-full shadow-xl hover:bg-emerald-600 transition-all transform hover:scale-110 z-10"
+                    className="absolute -top-2 -right-2 hidden group-hover:flex items-center justify-center w-7 h-7 bg-emerald-500 text-white rounded-full shadow-xl hover:bg-emerald-600 transition-all transform hover:scale-110 z-10 cursor-pointer"
                     title="Concluir Estudo"
                 >
                     <CheckIcon className="w-4 h-4" />

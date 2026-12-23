@@ -13,6 +13,7 @@ interface BlockPlanningPageProps {
     blocks: StudyBlock[];
     onSaveBlock: (block: Partial<StudyBlock>, repeatDays?: number[]) => Promise<void>;
     onDeleteBlock: (blockId: string) => Promise<void>;
+    onMoveBlock: (blockId: string, targetDate: string, targetDayOfWeek: number, mode: 'single' | 'series') => Promise<void>;
     onCompleteBlock: (block: StudyBlock, date: string) => void;
     onClearWeek: (blockIds: string[]) => Promise<void>;
     onImportBlocks?: (blocks: Partial<StudyBlock>[], mode: 'append' | 'replace', existingWeekBlockIds?: string[]) => Promise<void>;
@@ -25,6 +26,7 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
     blocks,
     onSaveBlock,
     onDeleteBlock,
+    onMoveBlock,
     onCompleteBlock,
     onClearWeek,
     onImportBlocks,
@@ -37,6 +39,15 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
     const [selectedDay, setSelectedDay] = React.useState(1);
     const [selectedDateStr, setSelectedDateStr] = React.useState('');
     const [activeBlock, setActiveBlock] = React.useState<StudyBlock | null>(null);
+    const [draggedBlock, setDraggedBlock] = React.useState<{ block: StudyBlock; sourceDate: string } | null>(null);
+    const [dragOverDate, setDragOverDate] = React.useState<string | null>(null);
+    const [pendingMove, setPendingMove] = React.useState<{
+        block: StudyBlock;
+        sourceDate: string;
+        targetDate: string;
+        targetDayOfWeek: number;
+    } | null>(null);
+    const dragCountersRef = React.useRef<Record<string, number>>({});
     
     const [currentDate, setCurrentDate] = React.useState(new Date());
 
@@ -257,6 +268,94 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
         onSaveBlock(newBlock);
     };
 
+    const clearDragState = React.useCallback(() => {
+        dragCountersRef.current = {};
+        setDraggedBlock(null);
+        setDragOverDate(null);
+    }, []);
+
+    const handleBlockDragStart = (block: StudyBlock, sourceDate: string) => {
+        dragCountersRef.current = {};
+        setDraggedBlock({ block, sourceDate });
+    };
+
+    const handleColumnDragEnter = (e: React.DragEvent<HTMLDivElement>, dateStr: string) => {
+        e.preventDefault();
+        if (!draggedBlock) return;
+        dragCountersRef.current[dateStr] = (dragCountersRef.current[dateStr] || 0) + 1;
+        if (dragOverDate !== dateStr) {
+            setDragOverDate(dateStr);
+        }
+    };
+
+    const handleColumnDragOver = (e: React.DragEvent<HTMLDivElement>, dateStr: string) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (draggedBlock && dragOverDate !== dateStr) {
+            setDragOverDate(dateStr);
+        }
+    };
+
+    const handleColumnDragLeave = (dateStr: string) => {
+        const nextCount = (dragCountersRef.current[dateStr] || 0) - 1;
+        dragCountersRef.current[dateStr] = Math.max(0, nextCount);
+        if (nextCount <= 0) {
+            setDragOverDate(prev => (prev === dateStr ? null : prev));
+        }
+    };
+
+    const handleColumnDrop = (e: React.DragEvent<HTMLDivElement>, targetDateStr: string, targetDayOfWeek: number) => {
+        e.preventDefault();
+        const currentDrag = draggedBlock;
+        clearDragState();
+
+        if (!currentDrag) return;
+        if (currentDrag.sourceDate === targetDateStr) return;
+
+        // Bloco recorrente (sem specific_date): perguntar se deseja mover apenas este dia ou toda a série semanal
+        if (!currentDrag.block.specific_date) {
+            setPendingMove({
+                block: currentDrag.block,
+                sourceDate: currentDrag.sourceDate,
+                targetDate: targetDateStr,
+                targetDayOfWeek,
+            });
+            return;
+        }
+
+        void onMoveBlock(currentDrag.block.id, targetDateStr, targetDayOfWeek, 'single');
+    };
+
+    const handleConfirmRecurringMove = (mode: 'single' | 'series') => {
+        if (!pendingMove) return;
+        const { block, targetDate, targetDayOfWeek } = pendingMove;
+        setPendingMove(null);
+        void onMoveBlock(block.id, targetDate, targetDayOfWeek, mode);
+    };
+
+    React.useEffect(() => {
+        if (!pendingMove) return;
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                setPendingMove(null);
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [pendingMove]);
+
+    const formatShortDateBR = (dateStr: string) => {
+        const [, month, day] = dateStr.split('-');
+        return `${day}/${month}`;
+    };
+
+    const pendingTargetDayName = pendingMove
+        ? (days.find(d => d.id === pendingMove.targetDayOfWeek)?.name || '')
+        : '';
+    const pendingDiscipline = pendingMove
+        ? getDiscipline(pendingMove.block.discipline_id, pendingMove.block.name)
+        : null;
+
     return (
         <div className="space-y-6">
             <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
@@ -376,10 +475,25 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
                         })
                         .sort((a, b) => (a.start_time || '99:99').localeCompare(b.start_time || '99:99'));
 
+                    const isDropTarget = Boolean(
+                        draggedBlock && dragOverDate === dateStr && draggedBlock.sourceDate !== dateStr
+                    );
+
                     return (
-                        <div key={day.id} className={`flex flex-col rounded-2xl border transition-all min-h-[600px] shadow-inner ${
-                            isToday ? 'bg-emerald-500/5 border-emerald-500/30 ring-1 ring-emerald-500/20' : 'bg-gray-800/30 border-gray-700'
-                        }`}>
+                        <div
+                            key={day.id}
+                            onDragEnter={(e) => handleColumnDragEnter(e, dateStr)}
+                            onDragOver={(e) => handleColumnDragOver(e, dateStr)}
+                            onDragLeave={() => handleColumnDragLeave(dateStr)}
+                            onDrop={(e) => handleColumnDrop(e, dateStr, day.id)}
+                            className={`flex flex-col rounded-2xl transition-all min-h-[600px] shadow-inner ${
+                                isDropTarget
+                                    ? 'border-dashed border-2 border-emerald-500/70 bg-emerald-500/5'
+                                    : isToday
+                                        ? 'border bg-emerald-500/5 border-emerald-500/30 ring-1 ring-emerald-500/20'
+                                        : 'border bg-gray-800/30 border-gray-700'
+                            }`}
+                        >
                             <div className={`p-4 border-b flex justify-between items-center rounded-t-2xl ${
                                 isToday ? 'bg-emerald-500/10 border-emerald-500/20' : 'bg-gray-800 border-gray-700'
                             }`}>
@@ -395,6 +509,11 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
                             </div>
                             
                             <div className="p-3 space-y-4 flex-grow overflow-y-auto custom-scrollbar">
+                                {isDropTarget && dayBlocks.length === 0 && (
+                                    <div className="h-28 rounded-xl border-2 border-dashed border-emerald-500/50 bg-emerald-500/10 flex items-center justify-center text-xs font-medium text-emerald-300/90 pointer-events-none select-none transition-all">
+                                        Solte aqui para mover
+                                    </div>
+                                )}
                                 {dayBlocks.map(block => {
                                     const disc = getDiscipline(block.discipline_id, block.name);
                                     if (!disc) return null;
@@ -405,6 +524,11 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
                                     const blockDate = new Date(dateForDay);
                                     blockDate.setHours(0, 0, 0, 0);
                                     const isMissed = !isCompleted && blockDate < today;
+                                    const isDraggingThis = Boolean(
+                                        draggedBlock &&
+                                        draggedBlock.block.id === block.id &&
+                                        draggedBlock.sourceDate === dateStr
+                                    );
 
                                     return (
                                         <StudyBlockCard 
@@ -413,6 +537,9 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
                                             discipline={disc}
                                             isCompletedOnDate={isCompleted}
                                             isMissed={isMissed}
+                                            isDragging={isDraggingThis}
+                                            onDragStart={() => handleBlockDragStart(block, dateStr)}
+                                            onDragEnd={clearDragState}
                                             onClick={() => handleCardClick(block)}
                                             onComplete={() => onCompleteBlock(block, dateStr)}
                                         />
@@ -477,6 +604,65 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
                 currentWeekBlockCount={currentWeekBlockIds.length}
                 onConfirmImport={handleConfirmImport}
             />
+
+            {pendingMove && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+                    onClick={() => setPendingMove(null)}
+                >
+                    <div
+                        className="w-full max-w-md rounded-2xl border border-gray-700 bg-gray-800 p-6 shadow-2xl text-white"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <h3 className="text-lg font-bold text-white">Mover bloco recorrente</h3>
+                        <p className="mt-2 text-sm text-gray-300 leading-relaxed">
+                            {pendingDiscipline?.name ? (
+                                <>
+                                    O bloco <span className="font-semibold text-white">{pendingDiscipline.name}</span> faz parte de uma série recorrente semanal. Deseja mover apenas para{' '}
+                                </>
+                            ) : (
+                                <>Este bloco faz parte de uma série recorrente semanal. Deseja mover apenas para{' '}</>
+                            )}
+                            <span className="font-semibold text-emerald-400">
+                                {pendingTargetDayName} ({formatShortDateBR(pendingMove.targetDate)})
+                            </span>{' '}
+                            ou toda a série semanal?
+                        </p>
+
+                        <div className="mt-5 flex flex-col gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => handleConfirmRecurringMove('single')}
+                                className="w-full rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-3 text-left transition-colors hover:bg-emerald-500/25 cursor-pointer"
+                            >
+                                <div className="text-sm font-semibold text-emerald-300">Apenas este dia</div>
+                                <div className="text-xs text-gray-400 mt-0.5">
+                                    Move este registro somente para {formatShortDateBR(pendingMove.targetDate)} (deixa de repetir).
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => handleConfirmRecurringMove('series')}
+                                className="w-full rounded-xl border border-gray-600 bg-gray-700/70 px-4 py-3 text-left transition-colors hover:bg-gray-700 cursor-pointer"
+                            >
+                                <div className="text-sm font-semibold text-white">Toda a série semanal</div>
+                                <div className="text-xs text-gray-400 mt-0.5">
+                                    Continua repetindo toda semana em {pendingTargetDayName}.
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setPendingMove(null)}
+                                className="mt-1 w-full rounded-xl border border-gray-700 px-4 py-2 text-xs font-semibold text-gray-400 transition-colors hover:bg-gray-700/40 hover:text-white cursor-pointer"
+                            >
+                                Cancelar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
