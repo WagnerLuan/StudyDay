@@ -236,6 +236,7 @@ const App: React.FC = () => {
     setAlarmEnabled,
     setStopwatchGoalSeconds,
     setTimerDuration,
+    addOneMinute,
   } = useTimer();
   const [isViewLogModalOpen, setViewLogModalOpen] = React.useState(false);
   const [logToView, setLogToView] = React.useState<(HistoryLog & { disciplineName: string; disciplineColor: string }) | null>(null);
@@ -1720,6 +1721,7 @@ const App: React.FC = () => {
             onSetAlarmEnabled={setAlarmEnabled}
             onSetStopwatchGoalSeconds={setStopwatchGoalSeconds}
             onSetTimerDuration={setTimerDuration}
+            onAddOneMinute={addOneMinute}
           />
           <FloatingTimer displayTime={displayTime} isActive={timerState.isActive && !isTimerModalOpen} isPaused={timerState.isPaused} isMinimized={timerState.isMinimized} disciplineName={plans.flatMap(p => p.disciplines).find(d => d.id === timerState.context.disciplineId)?.name || ''} onPause={pauseTimer} onResume={resumeTimer} onStop={() => { const { finalTime, context } = stopTimer(); if (context.disciplineId && context.topicId && context.planId) handleSaveHistoryLog({ logData: { date: new Date(), category: 'Teoria', studyTime: `${Math.floor(finalTime/3600)}:${Math.floor((finalTime%3600)/60)}:${finalTime%60}`, isTheoryFinished: false, questionsCorrect: 0, questionsIncorrect: 0, countInPlan: true }, disciplineId: context.disciplineId, topicId: context.topicId }); }} onExpand={() => setTimerModalOpen(true)} onToggleMinimize={() => setMinimized(!timerState.isMinimized)} />
           {planIdToEditCycle && <EditCycleSessionsModal isOpen={isEditCycleSessionsModalOpen} onClose={() => setIsEditCycleSessionsModalOpen(false)} onSave={handleSaveEditedCycleSessions} cycle={allCycles.find(c => c.planId === planIdToEditCycle)!} plans={plans} />}

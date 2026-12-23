@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Bell, BellOff, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { Bell, BellOff, Maximize2, Minimize2, Plus, Volume2, VolumeX } from 'lucide-react';
 import { StudyPlan } from '../types';
 import { TimerState } from '../src/hooks/useTimer';
 import { unlockAudioContext } from '../src/utils/alarmAudio';
@@ -23,6 +23,7 @@ interface StudyTimerModalProps {
     onSetAlarmEnabled: (enabled: boolean) => void;
     onSetStopwatchGoalSeconds: (seconds: number) => void;
     onSetTimerDuration: (seconds: number) => void;
+    onAddOneMinute: () => void;
 }
 
 const ALARM_PRESETS = [
@@ -94,6 +95,7 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     onSetAlarmEnabled,
     onSetStopwatchGoalSeconds,
     onSetTimerDuration,
+    onAddOneMinute,
 }) => {
     const [timerInput, setTimerInput] = React.useState(() => formatTimerField(timerState.timerDuration));
     const [alarmGoalInput, setAlarmGoalInput] = React.useState(() =>
@@ -503,6 +505,30 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         </button>
     );
 
+    const renderAddOneMinuteButton = () => (
+        <button
+            type="button"
+            onClick={(e) => {
+                e.currentTarget.blur();
+                onAddOneMinute();
+            }}
+            title={
+                timerState.mode === 'cronometro'
+                    ? 'Adicionar 1 minuto à meta do alarme'
+                    : 'Adicionar 1 minuto ao timer'
+            }
+            aria-label={
+                timerState.mode === 'cronometro'
+                    ? 'Adicionar 1 minuto à meta do alarme'
+                    : 'Adicionar 1 minuto ao timer'
+            }
+            className="bg-slate-800/80 hover:bg-emerald-500/15 border border-slate-700 hover:border-emerald-500/50 text-slate-300 hover:text-emerald-300 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span>1 min</span>
+        </button>
+    );
+
     if (isExpanded) {
         return (
             <div
@@ -550,7 +576,7 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                 </header>
 
                 {/* Área Central Imersiva */}
-                <main className="flex-1 flex flex-col items-center justify-center w-full max-w-4xl mx-auto py-8 text-center">
+                <main className="flex-1 flex flex-col items-center justify-center w-full max-w-6xl mx-auto py-8 text-center">
                     {/* Seletor discreto de modo (Cronômetro / Timer) */}
                     <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-900/80 border border-slate-800 mb-6">
                         <button
@@ -577,11 +603,17 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                         </button>
                     </div>
 
-                    {/* Números Gigantes */}
-                    <div className="w-full max-w-2xl mx-auto">
-                        <p className="text-7xl sm:text-8xl md:text-9xl font-mono font-bold tracking-widest text-[#34d399] drop-shadow-[0_0_24px_rgba(52,211,153,0.35)] tabular-nums select-none leading-none">
-                            {formatTime(displayTime)}
-                        </p>
+                    {/* Números Gigantes + Botão +1 min */}
+                    <div className="w-full mx-auto">
+                        <div className="flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center justify-items-center gap-4 w-full">
+                            <div className="hidden sm:block" aria-hidden="true" />
+                            <p className="text-5xl sm:text-6xl md:text-7xl lg:text-8xl xl:text-9xl font-mono font-bold tracking-widest text-[#34d399] drop-shadow-[0_0_24px_rgba(52,211,153,0.35)] tabular-nums select-none leading-none">
+                                {formatTime(displayTime)}
+                            </p>
+                            <div className="sm:justify-self-start sm:pl-4 flex items-center">
+                                {renderAddOneMinuteButton()}
+                            </div>
+                        </div>
 
                         {/* Barra de progresso horizontal fina e arredondada */}
                         {activeGoalSeconds > 0 && (
@@ -904,18 +936,24 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                         </div>
                     )}
 
-                    <div className="relative inline-block">
-                        <p className="text-6xl sm:text-8xl font-mono font-bold tracking-widest text-emerald-400 drop-shadow-[0_0_15px_rgba(52,211,153,0.3)] tabular-nums">
-                            {formatTime(displayTime)}
-                        </p>
-                        {timerState.mode === 'timer' && timerState.isActive && (
-                            <div className="absolute -bottom-4 left-0 w-full h-1 bg-gray-700 rounded-full overflow-hidden">
-                                <div
-                                    className="h-full bg-emerald-500 transition-all duration-1000"
-                                    style={{ width: `${timerState.timerDuration > 0 ? (displayTime / timerState.timerDuration) * 100 : 0}%` }}
-                                />
-                            </div>
-                        )}
+                    <div className="flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center justify-items-center gap-4 w-full">
+                        <div className="hidden sm:block" aria-hidden="true" />
+                        <div className="relative inline-block">
+                            <p className="text-5xl sm:text-6xl md:text-7xl lg:text-8xl font-mono font-bold tracking-widest text-emerald-400 drop-shadow-[0_0_15px_rgba(52,211,153,0.3)] tabular-nums leading-none">
+                                {formatTime(displayTime)}
+                            </p>
+                            {timerState.mode === 'timer' && timerState.isActive && (
+                                <div className="absolute -bottom-4 left-0 w-full h-1 bg-gray-700 rounded-full overflow-hidden">
+                                    <div
+                                        className="h-full bg-emerald-500 transition-all duration-1000"
+                                        style={{ width: `${timerState.timerDuration > 0 ? (displayTime / timerState.timerDuration) * 100 : 0}%` }}
+                                    />
+                                </div>
+                            )}
+                        </div>
+                        <div className="sm:justify-self-start sm:pl-4 flex items-center">
+                            {renderAddOneMinuteButton()}
+                        </div>
                     </div>
 
                     {timerState.isAlarmRinging && (

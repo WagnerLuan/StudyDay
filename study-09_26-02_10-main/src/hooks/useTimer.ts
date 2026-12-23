@@ -465,6 +465,42 @@ export const useTimer = () => {
         }));
     };
 
+    const addOneMinute = () => {
+        unlockAudioContext();
+        stopIntermittentAlarm();
+        setState(prev => {
+            const now = Date.now();
+            const currentElapsed = prev.isActive && !prev.isPaused && prev.startTime
+                ? prev.accumulatedTime + Math.floor((now - prev.startTime) / 1000)
+                : prev.accumulatedTime;
+
+            if (prev.mode === 'cronometro') {
+                const baseGoal = prev.stopwatchGoalSeconds > currentElapsed
+                    ? prev.stopwatchGoalSeconds
+                    : currentElapsed;
+                return {
+                    ...prev,
+                    stopwatchGoalSeconds: baseGoal + 60,
+                    alarmEnabled: true,
+                    isAlarmRinging: false,
+                    hasTriggeredAlarm: false,
+                };
+            }
+
+            const nextDuration = prev.timerDuration + 60;
+            const wasFinished = prev.isActive && currentElapsed >= prev.timerDuration;
+            return {
+                ...prev,
+                timerDuration: nextDuration,
+                isPaused: wasFinished ? false : prev.isPaused,
+                startTime: wasFinished ? now : prev.startTime,
+                accumulatedTime: wasFinished ? currentElapsed : prev.accumulatedTime,
+                isAlarmRinging: false,
+                hasTriggeredAlarm: false,
+            };
+        });
+    };
+
     return {
         state,
         displayTime,
@@ -481,5 +517,6 @@ export const useTimer = () => {
         setAlarmEnabled,
         setStopwatchGoalSeconds,
         setTimerDuration,
+        addOneMinute,
     };
 };
