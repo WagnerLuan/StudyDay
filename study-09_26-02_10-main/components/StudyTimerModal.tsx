@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Bell, BellOff, Maximize2, Minimize2, Plus, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, ExternalLink, Maximize2, Minimize2, Plus, Volume2, VolumeX } from 'lucide-react';
 import { StudyPlan } from '../types';
 import { TimerState } from '../src/hooks/useTimer';
 import { unlockAudioContext } from '../src/utils/alarmAudio';
@@ -24,6 +24,11 @@ interface StudyTimerModalProps {
     onSetStopwatchGoalSeconds: (seconds: number) => void;
     onSetTimerDuration: (seconds: number) => void;
     onAddOneMinute: () => void;
+    isStandalone?: boolean;
+    targetDocument?: Document | null;
+    onOpenInNewTab?: () => void;
+    onBackToSystem?: () => void;
+    onRequestLogModal?: (elapsedTime: string, disciplineId: string, topicId: string, planId: string, revisionId?: string) => void;
 }
 
 const ALARM_PRESETS = [
@@ -96,6 +101,11 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     onSetStopwatchGoalSeconds,
     onSetTimerDuration,
     onAddOneMinute,
+    isStandalone = false,
+    targetDocument = null,
+    onOpenInNewTab,
+    onBackToSystem,
+    onRequestLogModal,
 }) => {
     const [timerInput, setTimerInput] = React.useState(() => formatTimerField(timerState.timerDuration));
     const [alarmGoalInput, setAlarmGoalInput] = React.useState(() =>
@@ -103,6 +113,7 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     );
     const [isExpanded, setIsExpanded] = React.useState(false);
     const [iconError, setIconError] = React.useState(false);
+    const standaloneOriginalTitleRef = React.useRef<string | null>(null);
     const enteredBrowserFullscreenRef = React.useRef(false);
     const wakeLockRef = React.useRef<WakeLockSentinel | null>(null);
     const isRunning = isOpen && timerState.isActive && !timerState.isPaused;
@@ -113,7 +124,8 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
 
     React.useEffect(() => {
         if (!isOpen) return;
-        const isEditingGoal = typeof document !== 'undefined' && document.activeElement?.id === 'alarm-goal-input';
+        const activeDoc = targetDocument || (typeof document !== 'undefined' ? document : null);
+        const isEditingGoal = activeDoc?.activeElement?.id === 'alarm-goal-input';
         if (timerState.mode === 'timer') {
             setTimerInput(formatTimerField(timerState.timerDuration));
             if (!isEditingGoal) {
@@ -122,7 +134,7 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         } else if (!isEditingGoal) {
             setAlarmGoalInput(formatTime(timerState.stopwatchGoalSeconds));
         }
-    }, [isOpen, timerState.mode, timerState.timerDuration, timerState.stopwatchGoalSeconds]);
+    }, [isOpen, targetDocument, timerState.mode, timerState.timerDuration, timerState.stopwatchGoalSeconds]);
 
     const exitBrowserFullscreenIfNeeded = React.useCallback(() => {
         if (typeof document !== 'undefined' && document.fullscreenElement && enteredBrowserFullscreenRef.current) {
@@ -419,6 +431,10 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
             actualElapsed = timerState.timerDuration - displayTime;
         }
 
+        if (onRequestLogModal) {
+            onRequestLogModal(formatTime(actualElapsed), disciplineId, topicId, planId, revisionId);
+            return;
+        }
         onLog(formatTime(actualElapsed), disciplineId, topicId, planId, revisionId);
     };
 
@@ -449,8 +465,10 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         }
 
         if (e.key === 'f' || e.key === 'F') {
-            e.preventDefault();
-            toggleFocusMode();
+            if (!isStandalone) {
+                e.preventDefault();
+                toggleFocusMode();
+            }
             return;
         }
 
@@ -461,11 +479,43 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     };
 
     React.useEffect(() => {
-        if (!isOpen || typeof window === 'undefined') return;
+        if (!isOpen) return;
+        const targetWin = targetDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+        if (!targetWin) return;
         const onKeyDown = (e: KeyboardEvent) => keydownHandlerRef.current(e);
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-    }, [isOpen]);
+        targetWin.addEventListener('keydown', onKeyDown);
+        return () => targetWin.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, targetDocument]);
+
+    // Atualizar dinamicamente document.title na janela pop-out / modo standalone
+    React.useEffect(() => {
+        if (!isStandalone) return;
+        const activeDoc = targetDocument || (typeof document !== 'undefined' ? document : null);
+        if (!activeDoc) return;
+        if (standaloneOriginalTitleRef.current === null) {
+            standaloneOriginalTitleRef.current = activeDoc.title || 'StudyDay • Cronômetro';
+        }
+        if (timerState.isAlarmRinging) {
+            activeDoc.title = '🔔 META ATINGIDA! | StudyDay';
+            return;
+        }
+        if (isRunning) {
+            activeDoc.title = `StudyDay • ${formatTime(displayTime)}`;
+        } else {
+            activeDoc.title = standaloneOriginalTitleRef.current || 'StudyDay • Cronômetro';
+        }
+    }, [isStandalone, targetDocument, isRunning, displayTime, timerState.isAlarmRinging]);
+
+    React.useEffect(() => {
+        if (!isStandalone) return;
+        const activeDoc = targetDocument || (typeof document !== 'undefined' ? document : null);
+        if (!activeDoc) return;
+        return () => {
+            if (standaloneOriginalTitleRef.current !== null && !timerState.isAlarmRinging) {
+                activeDoc.title = standaloneOriginalTitleRef.current;
+            }
+        };
+    }, [isStandalone, targetDocument, timerState.isAlarmRinging]);
 
     if (!isOpen) return null;
 
@@ -529,6 +579,314 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         </button>
     );
 
+    const renderOpenInNewTabButton = () => {
+        if (!onOpenInNewTab) return null;
+        return (
+            <button
+                type="button"
+                onClick={(e) => {
+                    e.currentTarget.blur();
+                    onOpenInNewTab();
+                }}
+                title="Abrir em nova guia"
+                aria-label="Abrir em nova guia"
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-colors cursor-pointer"
+            >
+                <ExternalLink className="w-4 h-4" />
+            </button>
+        );
+    };
+
+    const renderContextSelects = (compact?: boolean) => (
+        <div className={`flex flex-wrap items-center gap-2 ${compact ? '' : 'mb-6'}`}>
+            <select
+                value={timerState.context.planId || ''}
+                onChange={(e) => {
+                    const planId = e.target.value;
+                    updateContext({
+                        planId: planId || null,
+                        disciplineId: null,
+                        topicId: null,
+                    });
+                }}
+                className={`${compact ? 'bg-slate-800/90 border-slate-700 text-slate-200 py-1.5 text-xs sm:text-sm max-w-[165px]' : 'bg-gray-700 border-gray-600 py-1.5 text-sm max-w-[180px]'} border rounded-lg px-3 focus:outline-none focus:border-emerald-500`}
+            >
+                <option value="">Todos os Planos</option>
+                {plans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <select
+                value={timerState.context.disciplineId || ''}
+                onChange={(e) => {
+                    const disc = allDisciplines.find(d => d.id === e.target.value);
+                    if (disc) {
+                        updateContext({
+                            planId: disc.planId,
+                            disciplineId: disc.id,
+                            topicId: disc.topicsList?.[0]?.id || null,
+                        });
+                    }
+                }}
+                className={`${compact ? 'bg-slate-800/90 border-slate-700 text-slate-200 py-1.5 text-xs sm:text-sm max-w-[195px]' : 'bg-gray-700 border-gray-600 py-1.5 text-sm max-w-[210px]'} border rounded-lg px-3 focus:outline-none focus:border-emerald-500`}
+            >
+                <option value="" disabled>Disciplina</option>
+                {filteredDisciplines.map(d => (
+                    <option key={d.id} value={d.id}>
+                        {d.name} {!timerState.context.planId && `(${d.planName})`}
+                    </option>
+                ))}
+            </select>
+            <select
+                value={timerState.context.topicId || ''}
+                onChange={(e) => updateContext({ topicId: e.target.value })}
+                disabled={!timerState.context.disciplineId || availableTopics.length === 0}
+                className={`${compact ? 'bg-slate-800/90 border-slate-700 text-slate-200 py-1.5 text-xs sm:text-sm max-w-[215px]' : 'bg-gray-700 border-gray-600 py-1.5 text-sm max-w-[220px]'} border rounded-lg px-3 focus:outline-none focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed`}
+            >
+                <option value="" disabled>Tópico</option>
+                {availableTopics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+        </div>
+    );
+
+    const renderModeTabs = () => (
+        <div className="flex justify-center items-center gap-4 mb-4">
+            <button
+                type="button"
+                onClick={() => onSetMode('cronometro')}
+                className={`px-4 py-2 rounded-lg text-sm font-bold uppercase transition-all cursor-pointer ${timerState.mode === 'cronometro' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/50' : 'text-gray-500 hover:text-gray-300'}`}
+            >
+                CRONÔMETRO
+            </button>
+            <button
+                type="button"
+                onClick={() => onSetMode('timer')}
+                className={`px-4 py-2 rounded-lg text-sm font-bold uppercase transition-all cursor-pointer ${timerState.mode === 'timer' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/50' : 'text-gray-500 hover:text-gray-300'}`}
+            >
+                TIMER
+            </button>
+        </div>
+    );
+
+    const renderAlarmGoalCard = () => (
+        <div className="bg-gray-900/60 border border-gray-700/80 rounded-xl px-4 py-3 mb-6 max-w-2xl mx-auto">
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2.5">
+                <div className="flex items-center gap-2">
+                    <label htmlFor="alarm-goal-input" className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-300 whitespace-nowrap">
+                        <Bell className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Meta do Alarme:</span>
+                    </label>
+                    <input
+                        id="alarm-goal-input"
+                        type="text"
+                        value={alarmGoalInput}
+                        onChange={(e) => handleAlarmGoalChange(e.target.value)}
+                        onBlur={handleAlarmGoalCommit}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                e.currentTarget.blur();
+                            }
+                        }}
+                        disabled={isTimerGoalLocked}
+                        placeholder="00:00:00"
+                        className="w-24 bg-gray-800 border border-gray-600 rounded-lg px-2 py-1 text-center text-sm font-mono text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed"
+                    />
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                    {ALARM_PRESETS.map((preset) => {
+                        const isSelected = activeGoalSeconds === preset.seconds && (timerState.mode === 'timer' || timerState.alarmEnabled);
+                        return (
+                            <button
+                                key={preset.label}
+                                type="button"
+                                disabled={isTimerGoalLocked}
+                                onClick={() => handleSelectAlarmPreset(preset)}
+                                className={`px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    isSelected
+                                        ? 'bg-emerald-500 text-slate-950 font-semibold'
+                                        : 'bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium border border-gray-600'
+                                }`}
+                            >
+                                {preset.label}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked={timerState.alarmEnabled}
+                        onClick={() => onSetAlarmEnabled(!timerState.alarmEnabled)}
+                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${
+                            timerState.alarmEnabled ? 'bg-emerald-500' : 'bg-gray-600'
+                        }`}
+                    >
+                        <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                                timerState.alarmEnabled ? 'translate-x-4' : 'translate-x-1'
+                            }`}
+                        />
+                    </button>
+                    <span className="text-xs text-gray-300">Bip intermitente ao atingir meta</span>
+                </label>
+            </div>
+        </div>
+    );
+
+    const renderTimerSetupInput = () => {
+        if (timerState.mode !== 'timer' || timerState.isActive) return null;
+        return (
+            <div className="flex flex-col justify-center items-center mb-6 animate-fade-in">
+                <label className="text-xs font-bold text-emerald-400 uppercase mb-2">Definir Tempo (MM:SS ou HH:MM:SS)</label>
+                <input
+                    type="text"
+                    value={timerInput}
+                    onChange={(e) => handleTimerInputChange(e.target.value)}
+                    className="bg-gray-700 border border-gray-600 text-center text-3xl font-mono w-48 p-3 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
+                    placeholder="30:00"
+                />
+            </div>
+        );
+    };
+
+    const renderClockDisplay = () => (
+        <div className="flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center justify-items-center gap-4 w-full">
+            <div className="hidden sm:block" aria-hidden="true" />
+            <div className="relative inline-block">
+                <p className={`${isStandalone ? 'text-5xl sm:text-6xl md:text-7xl lg:text-8xl xl:text-9xl drop-shadow-[0_0_24px_rgba(52,211,153,0.35)]' : 'text-5xl sm:text-6xl md:text-7xl lg:text-8xl drop-shadow-[0_0_15px_rgba(52,211,153,0.3)]'} font-mono font-bold tracking-widest text-emerald-400 tabular-nums leading-none select-none`}>
+                    {formatTime(displayTime)}
+                </p>
+                {timerState.mode === 'timer' && timerState.isActive && (
+                    <div className="absolute -bottom-4 left-0 w-full h-1 bg-gray-700 rounded-full overflow-hidden">
+                        <div
+                            className="h-full bg-emerald-500 transition-all duration-1000"
+                            style={{ width: `${timerState.timerDuration > 0 ? (displayTime / timerState.timerDuration) * 100 : 0}%` }}
+                        />
+                    </div>
+                )}
+            </div>
+            <div className="sm:justify-self-start sm:pl-4 flex items-center">
+                {renderAddOneMinuteButton()}
+            </div>
+        </div>
+    );
+
+    const renderAlarmBanner = () => {
+        if (!timerState.isAlarmRinging) return null;
+        return (
+            <div className="mt-7 flex justify-center">
+                <div
+                    role="alert"
+                    className="inline-flex items-center gap-3 px-4 py-2 rounded-full bg-amber-500/15 border border-amber-400/50 text-amber-200 text-sm font-medium shadow-lg"
+                >
+                    <span className="inline-flex items-center gap-1.5">
+                        <Bell className="w-4 h-4 text-amber-400 animate-bounce" />
+                        <span>Meta atingida!</span>
+                    </span>
+                    <button
+                        type="button"
+                        onClick={onDismissAlarm}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
+                    >
+                        <BellOff className="w-3.5 h-3.5" />
+                        Silenciar
+                    </button>
+                </div>
+            </div>
+        );
+    };
+
+    const renderActionButtons = () => (
+        <div className="flex justify-center items-center gap-6 mt-10">
+            <button
+                type="button"
+                onClick={() => onReset()}
+                className="w-16 h-16 bg-gray-700 rounded-full flex items-center justify-center text-white shadow-lg hover:bg-gray-600 transition-colors cursor-pointer"
+                title="Reiniciar"
+                aria-label="Reiniciar"
+            >
+                <RestartIcon className="w-8 h-8" />
+            </button>
+            <button
+                type="button"
+                onClick={handlePlayPauseClick}
+                className="w-20 h-20 bg-emerald-500 rounded-full flex items-center justify-center text-white shadow-lg hover:bg-emerald-600 transition-colors transform hover:scale-105 active:scale-95 cursor-pointer"
+                aria-label={!timerState.isActive || timerState.isPaused ? 'Iniciar' : 'Pausar'}
+            >
+                {!timerState.isActive || timerState.isPaused ? <PlayIcon className="w-8 h-8" /> : <PauseIcon className="w-8 h-8" />}
+            </button>
+            <button
+                type="button"
+                onClick={handleLogClick}
+                className="w-16 h-16 bg-gray-700 rounded-full flex items-center justify-center text-white shadow-lg hover:bg-gray-600 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                disabled={!timerState.isActive || !timerState.context.topicId}
+                title="Registrar Estudo"
+                aria-label="Registrar Estudo"
+            >
+                <PlusIcon className="w-8 h-8" />
+            </button>
+        </div>
+    );
+
+    if (isStandalone) {
+        return (
+            <div className="min-h-screen w-full bg-[#0f172a] text-white flex flex-col">
+                <header className="w-full border-b border-slate-800/80 bg-[#0f172a]/95 backdrop-blur-sm px-4 sm:px-6 lg:px-8 py-3">
+                    <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 max-w-7xl mx-auto">
+                        <div className="flex flex-wrap items-center gap-3 sm:gap-4 min-w-0">
+                            <div className="flex items-center gap-2.5 flex-shrink-0">
+                                <div className="w-8 h-8 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-center overflow-hidden">
+                                    {!iconError ? (
+                                        <img
+                                            src="/icon.png"
+                                            alt="StudyDay"
+                                            className="w-6 h-6 object-contain"
+                                            onError={() => setIconError(true)}
+                                        />
+                                    ) : (
+                                        <StudyDayFallbackIcon className="w-5 h-5" />
+                                    )}
+                                </div>
+                                <span className="text-sm font-bold tracking-tight text-slate-200 select-none">
+                                    StudyDay
+                                </span>
+                            </div>
+
+                            <span className="hidden sm:block h-5 w-px bg-slate-800" />
+
+                            {renderContextSelects(true)}
+                        </div>
+
+                        <div className="flex items-center gap-2 self-end lg:self-auto flex-shrink-0">
+                            {renderSoundButton(true)}
+                            <button
+                                type="button"
+                                onClick={onBackToSystem}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                                title="Voltar ao sistema"
+                            >
+                                <ArrowLeft className="w-3.5 h-3.5" />
+                                <span>Voltar ao sistema</span>
+                            </button>
+                        </div>
+                    </div>
+                </header>
+
+                <main className="flex-1 flex flex-col items-center justify-center w-full max-w-6xl mx-auto px-4 sm:px-8 py-8 text-center">
+                    <div className="w-full">
+                        {renderModeTabs()}
+                        {renderAlarmGoalCard()}
+                        {renderTimerSetupInput()}
+                        {renderClockDisplay()}
+                        {renderAlarmBanner()}
+                        {renderActionButtons()}
+                    </div>
+                </main>
+            </div>
+        );
+    }
+
     if (isExpanded) {
         return (
             <div
@@ -562,6 +920,7 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
 
                     <div className="flex items-center gap-2 flex-shrink-0">
                         {renderSoundButton(true)}
+                        {renderOpenInNewTabButton()}
                         {renderExpandButton()}
                         <button
                             type="button"
@@ -778,6 +1137,7 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
 
                     <div className="flex items-center gap-2 flex-shrink-0">
                         {renderSoundButton()}
+                        {renderOpenInNewTabButton()}
                         {renderExpandButton()}
                         <button
                             type="button"
@@ -790,222 +1150,17 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                     </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 mb-6">
-                    <select
-                        value={timerState.context.planId || ''}
-                        onChange={(e) => {
-                            const planId = e.target.value;
-                            updateContext({
-                                planId: planId || null,
-                                disciplineId: null,
-                                topicId: null,
-                            });
-                        }}
-                        className="bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm max-w-[180px]"
-                    >
-                        <option value="">Todos os Planos</option>
-                        {plans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                    <select
-                        value={timerState.context.disciplineId || ''}
-                        onChange={(e) => {
-                            const disc = allDisciplines.find(d => d.id === e.target.value);
-                            if (disc) {
-                                updateContext({
-                                    planId: disc.planId,
-                                    disciplineId: disc.id,
-                                    topicId: disc.topicsList?.[0]?.id || null,
-                                });
-                            }
-                        }}
-                        className="bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm max-w-[210px]"
-                    >
-                        <option value="" disabled>Disciplina</option>
-                        {filteredDisciplines.map(d => (
-                            <option key={d.id} value={d.id}>
-                                {d.name} {!timerState.context.planId && `(${d.planName})`}
-                            </option>
-                        ))}
-                    </select>
-                    <select
-                        value={timerState.context.topicId || ''}
-                        onChange={(e) => updateContext({ topicId: e.target.value })}
-                        disabled={!timerState.context.disciplineId || availableTopics.length === 0}
-                        className="bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm max-w-[220px]"
-                    >
-                        <option value="" disabled>Tópico</option>
-                        {availableTopics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select>
-                </div>
+                {renderContextSelects(false)}
 
                 <div className="text-center my-6 relative">
-                    <div className="flex justify-center items-center gap-4 mb-4">
-                        <button
-                            type="button"
-                            onClick={() => onSetMode('cronometro')}
-                            className={`px-4 py-2 rounded-lg text-sm font-bold uppercase transition-all cursor-pointer ${timerState.mode === 'cronometro' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/50' : 'text-gray-500 hover:text-gray-300'}`}
-                        >
-                            CRONÔMETRO
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => onSetMode('timer')}
-                            className={`px-4 py-2 rounded-lg text-sm font-bold uppercase transition-all cursor-pointer ${timerState.mode === 'timer' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/50' : 'text-gray-500 hover:text-gray-300'}`}
-                        >
-                            TIMER
-                        </button>
-                    </div>
-
-                    {/* Seção Meta do Alarme */}
-                    <div className="bg-gray-900/60 border border-gray-700/80 rounded-xl px-4 py-3 mb-6 max-w-2xl mx-auto">
-                        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2.5">
-                            <div className="flex items-center gap-2">
-                                <label htmlFor="alarm-goal-input" className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-300 whitespace-nowrap">
-                                    <Bell className="w-3.5 h-3.5 text-emerald-400" />
-                                    <span>Meta do Alarme:</span>
-                                </label>
-                                <input
-                                    id="alarm-goal-input"
-                                    type="text"
-                                    value={alarmGoalInput}
-                                    onChange={(e) => handleAlarmGoalChange(e.target.value)}
-                                    onBlur={handleAlarmGoalCommit}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                            e.currentTarget.blur();
-                                        }
-                                    }}
-                                    disabled={isTimerGoalLocked}
-                                    placeholder="00:00:00"
-                                    className="w-24 bg-gray-800 border border-gray-600 rounded-lg px-2 py-1 text-center text-sm font-mono text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed"
-                                />
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                                {ALARM_PRESETS.map((preset) => {
-                                    const isSelected = activeGoalSeconds === preset.seconds && (timerState.mode === 'timer' || timerState.alarmEnabled);
-                                    return (
-                                        <button
-                                            key={preset.label}
-                                            type="button"
-                                            disabled={isTimerGoalLocked}
-                                            onClick={() => handleSelectAlarmPreset(preset)}
-                                            className={`px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                                                isSelected
-                                                    ? 'bg-emerald-500 text-slate-950 font-semibold'
-                                                    : 'bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium border border-gray-600'
-                                            }`}
-                                        >
-                                            {preset.label}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-
-                            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                                <button
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={timerState.alarmEnabled}
-                                    onClick={() => onSetAlarmEnabled(!timerState.alarmEnabled)}
-                                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${
-                                        timerState.alarmEnabled ? 'bg-emerald-500' : 'bg-gray-600'
-                                    }`}
-                                >
-                                    <span
-                                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                                            timerState.alarmEnabled ? 'translate-x-4' : 'translate-x-1'
-                                        }`}
-                                    />
-                                </button>
-                                <span className="text-xs text-gray-300">Bip intermitente ao atingir meta</span>
-                            </label>
-                        </div>
-                    </div>
-
-                    {timerState.mode === 'timer' && !timerState.isActive && (
-                        <div className="flex flex-col justify-center items-center mb-6 animate-fade-in">
-                            <label className="text-xs font-bold text-emerald-400 uppercase mb-2">Definir Tempo (MM:SS ou HH:MM:SS)</label>
-                            <input
-                                type="text"
-                                value={timerInput}
-                                onChange={(e) => handleTimerInputChange(e.target.value)}
-                                className="bg-gray-700 border border-gray-600 text-center text-3xl font-mono w-48 p-3 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
-                                placeholder="30:00"
-                            />
-                        </div>
-                    )}
-
-                    <div className="flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center justify-items-center gap-4 w-full">
-                        <div className="hidden sm:block" aria-hidden="true" />
-                        <div className="relative inline-block">
-                            <p className="text-5xl sm:text-6xl md:text-7xl lg:text-8xl font-mono font-bold tracking-widest text-emerald-400 drop-shadow-[0_0_15px_rgba(52,211,153,0.3)] tabular-nums leading-none">
-                                {formatTime(displayTime)}
-                            </p>
-                            {timerState.mode === 'timer' && timerState.isActive && (
-                                <div className="absolute -bottom-4 left-0 w-full h-1 bg-gray-700 rounded-full overflow-hidden">
-                                    <div
-                                        className="h-full bg-emerald-500 transition-all duration-1000"
-                                        style={{ width: `${timerState.timerDuration > 0 ? (displayTime / timerState.timerDuration) * 100 : 0}%` }}
-                                    />
-                                </div>
-                            )}
-                        </div>
-                        <div className="sm:justify-self-start sm:pl-4 flex items-center">
-                            {renderAddOneMinuteButton()}
-                        </div>
-                    </div>
-
-                    {timerState.isAlarmRinging && (
-                        <div className="mt-7 flex justify-center">
-                            <div
-                                role="alert"
-                                className="inline-flex items-center gap-3 px-4 py-2 rounded-full bg-amber-500/15 border border-amber-400/50 text-amber-200 text-sm font-medium shadow-lg"
-                            >
-                                <span className="inline-flex items-center gap-1.5">
-                                    <Bell className="w-4 h-4 text-amber-400 animate-bounce" />
-                                    <span>Meta atingida!</span>
-                                </span>
-                                <button
-                                    type="button"
-                                    onClick={onDismissAlarm}
-                                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
-                                >
-                                    <BellOff className="w-3.5 h-3.5" />
-                                    Silenciar
-                                </button>
-                            </div>
-                        </div>
-                    )}
+                    {renderModeTabs()}
+                    {renderAlarmGoalCard()}
+                    {renderTimerSetupInput()}
+                    {renderClockDisplay()}
+                    {renderAlarmBanner()}
                 </div>
 
-                <div className="flex justify-center items-center gap-6 mt-10">
-                    <button
-                        type="button"
-                        onClick={() => onReset()}
-                        className="w-16 h-16 bg-gray-700 rounded-full flex items-center justify-center text-white shadow-lg hover:bg-gray-600 transition-colors cursor-pointer"
-                        title="Reiniciar"
-                    >
-                        <RestartIcon className="w-8 h-8" />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handlePlayPauseClick}
-                        className="w-20 h-20 bg-emerald-500 rounded-full flex items-center justify-center text-white shadow-lg hover:bg-emerald-600 transition-colors transform hover:scale-105 active:scale-95 cursor-pointer"
-                        aria-label={!timerState.isActive || timerState.isPaused ? 'Iniciar' : 'Pausar'}
-                    >
-                        {!timerState.isActive || timerState.isPaused ? <PlayIcon className="w-8 h-8" /> : <PauseIcon className="w-8 h-8" />}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handleLogClick}
-                        className="w-16 h-16 bg-gray-700 rounded-full flex items-center justify-center text-white shadow-lg hover:bg-gray-600 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                        disabled={!timerState.isActive || !timerState.context.topicId}
-                        title="Registrar Estudo"
-                    >
-                        <PlusIcon className="w-8 h-8" />
-                    </button>
-                </div>
+                {renderActionButtons()}
             </div>
         </div>
     );

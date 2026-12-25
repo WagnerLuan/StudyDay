@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import Sidebar from '../components/Sidebar';
 import PlansPage from '../components/PlansPage';
 import Dashboard from '../components/Dashboard';
@@ -238,6 +239,184 @@ const App: React.FC = () => {
     setTimerDuration,
     addOneMinute,
   } = useTimer();
+
+  const [isPoppedOut, setIsPoppedOut] = React.useState(false);
+  const [popupContainer, setPopupContainer] = React.useState<HTMLElement | null>(null);
+  const popupWindowRef = React.useRef<Window | null>(null);
+  const popupCloseIntervalRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const closePopupCleanup = React.useCallback(() => {
+    if (popupCloseIntervalRef.current) {
+      clearInterval(popupCloseIntervalRef.current);
+      popupCloseIntervalRef.current = null;
+    }
+    popupWindowRef.current = null;
+    setPopupContainer(null);
+    setIsPoppedOut(false);
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (popupCloseIntervalRef.current) {
+        clearInterval(popupCloseIntervalRef.current);
+        popupCloseIntervalRef.current = null;
+      }
+      if (popupWindowRef.current && !popupWindowRef.current.closed) {
+        try {
+          popupWindowRef.current.close();
+        } catch {
+          // Ignorar
+        }
+      }
+      popupWindowRef.current = null;
+    };
+  }, []);
+
+  const handleOpenTimerInNewTab = React.useCallback(() => {
+    if (popupWindowRef.current && !popupWindowRef.current.closed) {
+      popupWindowRef.current.focus();
+      setTimerModalOpen(false);
+      return;
+    }
+
+    const popup = window.open(
+      '',
+      'StudyDayTimer',
+      'width=680,height=560,menubar=no,toolbar=no,location=no,status=no'
+    );
+
+    if (!popup) {
+      showError('Pop-up bloqueado pelo navegador. Permita pop-ups neste site para abrir a Sessão de Estudo em outra janela.');
+      return;
+    }
+
+    try {
+      popup.document.title = 'StudyDay • Cronômetro';
+      popup.document.head.innerHTML = '';
+      popup.document.body.innerHTML = '';
+
+      const charsetMeta = popup.document.createElement('meta');
+      charsetMeta.setAttribute('charset', 'utf-8');
+      popup.document.head.appendChild(charsetMeta);
+
+      const viewportMeta = popup.document.createElement('meta');
+      viewportMeta.name = 'viewport';
+      viewportMeta.content = 'width=device-width, initial-scale=1.0';
+      popup.document.head.appendChild(viewportMeta);
+
+      const styleNodes = Array.from(document.head.querySelectorAll('style, link[rel="stylesheet"]'));
+      styleNodes.forEach((node) => {
+        if (node.tagName === 'LINK') {
+          const linkEl = node as HTMLLinkElement;
+          if (!linkEl.href) return;
+          const clonedLink = popup.document.createElement('link');
+          clonedLink.rel = 'stylesheet';
+          clonedLink.href = linkEl.href;
+          if (linkEl.crossOrigin) clonedLink.crossOrigin = linkEl.crossOrigin;
+          popup.document.head.appendChild(clonedLink);
+        } else if (node.tagName === 'STYLE') {
+          const styleEl = node as HTMLStyleElement;
+          const clonedStyle = popup.document.createElement('style');
+          let cssText = styleEl.textContent || '';
+          if (!cssText) {
+            try {
+              if (styleEl.sheet?.cssRules) {
+                cssText = Array.from(styleEl.sheet.cssRules).map((r) => r.cssText).join('\n');
+              }
+            } catch {
+              // Ignorar stylesheets cross-origin
+            }
+          }
+          clonedStyle.textContent = cssText;
+          popup.document.head.appendChild(clonedStyle);
+        }
+      });
+
+      popup.document.documentElement.classList.add('dark');
+      popup.document.body.className = 'dark bg-[#0f172a] text-slate-100 m-0 min-h-screen';
+      popup.document.body.style.backgroundColor = '#0f172a';
+      popup.document.body.style.color = '#f1f5f9';
+
+      const container = popup.document.createElement('div');
+      container.id = 'studyday-timer-popout-root';
+      popup.document.body.appendChild(container);
+
+      popupWindowRef.current = popup;
+      setPopupContainer(container);
+      setIsPoppedOut(true);
+      setTimerModalOpen(false);
+
+      const handlePopupUnload = () => {
+        closePopupCleanup();
+      };
+      popup.addEventListener('beforeunload', handlePopupUnload);
+
+      if (popupCloseIntervalRef.current) {
+        clearInterval(popupCloseIntervalRef.current);
+      }
+      popupCloseIntervalRef.current = setInterval(() => {
+        if (!popupWindowRef.current || popupWindowRef.current.closed) {
+          closePopupCleanup();
+        }
+      }, 500);
+    } catch {
+      try {
+        popup.close();
+      } catch {
+        // Ignorar
+      }
+      closePopupCleanup();
+      showError('Não foi possível abrir a janela da Sessão de Estudo. Verifique as permissões de pop-up.');
+    }
+  }, [closePopupCleanup]);
+
+  const handleClosePopup = React.useCallback(() => {
+    const popup = popupWindowRef.current;
+    closePopupCleanup();
+    if (popup && !popup.closed) {
+      try {
+        popup.close();
+      } catch {
+        // Ignorar
+      }
+    }
+    try {
+      window.focus();
+    } catch {
+      // Ignorar
+    }
+  }, [closePopupCleanup]);
+
+  const handleOpenTimerTrigger = React.useCallback(() => {
+    if (isPoppedOut && popupWindowRef.current && !popupWindowRef.current.closed) {
+      popupWindowRef.current.focus();
+      return;
+    }
+    setTimerModalOpen(true);
+  }, [isPoppedOut]);
+
+  const handleRequestLogModalFromTimer = React.useCallback(
+    (elapsedTime: string, disciplineId: string, topicId: string, planId: string, revisionId?: string) => {
+      const plan =
+        plans.find(p => p.id === planId) ||
+        plans.find(p => p.disciplines.some(d => d.id === disciplineId));
+      const discipline = plan?.disciplines.find(d => d.id === disciplineId) || null;
+      const topic = discipline?.topicsList?.find(t => t.id === topicId) || null;
+      if (!plan || !discipline) return;
+
+      setLogModalContext({
+        plan,
+        discipline,
+        topic,
+        initialStudyTime: elapsedTime,
+        initialCategory: 'Teoria',
+        revisionId,
+        source: 'timer-popout',
+      });
+      setLogModalOpen(true);
+    },
+    [plans]
+  );
   const [isViewLogModalOpen, setViewLogModalOpen] = React.useState(false);
   const [logToView, setLogToView] = React.useState<(HistoryLog & { disciplineName: string; disciplineColor: string }) | null>(null);
   const [allCycles, setAllCycles] = React.useState<GeneratedCycle[]>([]);
@@ -1718,7 +1897,7 @@ const App: React.FC = () => {
 
   return (
     <div className="flex min-h-screen bg-gray-900 font-sans">
-      {isAuthenticated && <Sidebar isOpen={isSidebarOpen} setIsOpen={setSidebarOpen} currentPage={currentPage} setCurrentPage={(page) => { if (page !== "edital") { setTargetDisciplineForEdital(null); setTargetTopicForEdital(null); try { window.history.pushState(null, "", window.location.pathname); } catch (e) {} } else if (currentPage !== "edital") { setTargetDisciplineForEdital(null); setTargetTopicForEdital(null); } setCurrentPage(page); }} onOpenTimer={() => setTimerModalOpen(true)} onLogout={handleLogout} />}
+      {isAuthenticated && <Sidebar isOpen={isSidebarOpen} setIsOpen={setSidebarOpen} currentPage={currentPage} setCurrentPage={(page) => { if (page !== "edital") { setTargetDisciplineForEdital(null); setTargetTopicForEdital(null); try { window.history.pushState(null, "", window.location.pathname); } catch (e) {} } else if (currentPage !== "edital") { setTargetDisciplineForEdital(null); setTargetTopicForEdital(null); } setCurrentPage(page); }} onOpenTimer={handleOpenTimerTrigger} onLogout={handleLogout} />}
       <main className={`flex-1 ${isAuthenticated ? 'lg:ml-20' : ''}`}>
         {isAuthenticated && (
           <div className="sticky top-0 z-20 flex items-center justify-between lg:justify-end px-4 sm:px-6 lg:px-8 py-2.5 bg-gray-900/95 backdrop-blur-sm border-b border-gray-800/70">
@@ -1730,7 +1909,7 @@ const App: React.FC = () => {
               displayTime={displayTime}
               isActive={timerState.isActive}
               isPaused={timerState.isPaused}
-              onClick={() => setTimerModalOpen(true)}
+              onClick={handleOpenTimerTrigger}
             />
           </div>
         )}
@@ -1743,9 +1922,16 @@ const App: React.FC = () => {
           <DeleteConfirmationModal isOpen={isPlanDeleteModalOpen} onClose={() => setPlanDeleteModalOpen(false)} onConfirm={() => handleConfirmDeletePlan()} itemType="plano" />
           <DeleteConfirmationModal isOpen={isDisciplineDeleteModalOpen} onClose={() => setDisciplineDeleteModalOpen(false)} onConfirm={() => handleConfirmDeleteDiscipline()} itemType="disciplina" />
           <DeleteConfirmationModal isOpen={isLogDeleteModalOpen} onClose={() => setLogDeleteModalOpen(false)} onConfirm={() => handleConfirmDeleteLog()} itemType="registro" />
-          {logModalContext && <StudyLogModal isOpen={isLogModalOpen} onClose={() => setLogModalOpen(false)} onSave={handleSaveHistoryLog} plan={logModalContext.plan} discipline={logModalContext.discipline} topic={logModalContext.topic} logToEdit={logModalContext.logToEdit} initialStudyTime={logModalContext.initialStudyTime} initialCategory={logModalContext.initialCategory} revisionId={logModalContext.revisionId} completionDate={logModalContext.completionDate} />}
+          {logModalContext && (
+            isPoppedOut && popupContainer && logModalContext.source === 'timer-popout'
+              ? createPortal(
+                  <StudyLogModal isOpen={isLogModalOpen} onClose={() => setLogModalOpen(false)} onSave={handleSaveHistoryLog} plan={logModalContext.plan} discipline={logModalContext.discipline} topic={logModalContext.topic} logToEdit={logModalContext.logToEdit} initialStudyTime={logModalContext.initialStudyTime} initialCategory={logModalContext.initialCategory} revisionId={logModalContext.revisionId} completionDate={logModalContext.completionDate} />,
+                  popupContainer
+                )
+              : <StudyLogModal isOpen={isLogModalOpen} onClose={() => setLogModalOpen(false)} onSave={handleSaveHistoryLog} plan={logModalContext.plan} discipline={logModalContext.discipline} topic={logModalContext.topic} logToEdit={logModalContext.logToEdit} initialStudyTime={logModalContext.initialStudyTime} initialCategory={logModalContext.initialCategory} revisionId={logModalContext.revisionId} completionDate={logModalContext.completionDate} />
+          )}
           <StudyTimerModal
-            isOpen={isTimerModalOpen}
+            isOpen={isTimerModalOpen && !isPoppedOut}
             onClose={() => setTimerModalOpen(false)}
             displayTime={displayTime}
             timerState={timerState}
@@ -1763,8 +1949,36 @@ const App: React.FC = () => {
             onSetStopwatchGoalSeconds={setStopwatchGoalSeconds}
             onSetTimerDuration={setTimerDuration}
             onAddOneMinute={addOneMinute}
+            onOpenInNewTab={handleOpenTimerInNewTab}
           />
-          <FloatingTimer displayTime={displayTime} isActive={timerState.isActive && !isTimerModalOpen} isPaused={timerState.isPaused} isMinimized={timerState.isMinimized} disciplineName={plans.flatMap(p => p.disciplines).find(d => d.id === timerState.context.disciplineId)?.name || ''} onPause={pauseTimer} onResume={resumeTimer} onStop={() => { const { finalTime, context } = stopTimer(); if (context.disciplineId && context.topicId && context.planId) handleSaveHistoryLog({ logData: { date: new Date(), category: 'Teoria', studyTime: `${Math.floor(finalTime/3600)}:${Math.floor((finalTime%3600)/60)}:${finalTime%60}`, isTheoryFinished: false, questionsCorrect: 0, questionsIncorrect: 0, countInPlan: true }, disciplineId: context.disciplineId, topicId: context.topicId }); }} onExpand={() => setTimerModalOpen(true)} onToggleMinimize={() => setMinimized(!timerState.isMinimized)} />
+          {isPoppedOut && popupContainer && createPortal(
+            <StudyTimerModal
+              isOpen
+              isStandalone
+              targetDocument={popupWindowRef.current?.document || null}
+              onClose={handleClosePopup}
+              onBackToSystem={handleClosePopup}
+              displayTime={displayTime}
+              timerState={timerState}
+              plans={plans}
+              onStart={startTimer}
+              onPause={pauseTimer}
+              onResume={resumeTimer}
+              onReset={resetTimer}
+              onLog={(t, did, tid, pid, rid) => handleSaveHistoryLog({ logData: { date: new Date(), category: 'Teoria', studyTime: t, isTheoryFinished: false, questionsCorrect: 0, questionsIncorrect: 0, countInPlan: true }, disciplineId: did, topicId: tid })}
+              onRequestLogModal={handleRequestLogModalFromTimer}
+              onUpdateContext={setContext}
+              onSetMode={setMode}
+              onDismissAlarm={dismissAlarm}
+              onToggleMute={toggleMute}
+              onSetAlarmEnabled={setAlarmEnabled}
+              onSetStopwatchGoalSeconds={setStopwatchGoalSeconds}
+              onSetTimerDuration={setTimerDuration}
+              onAddOneMinute={addOneMinute}
+            />,
+            popupContainer
+          )}
+          <FloatingTimer displayTime={displayTime} isActive={timerState.isActive && !isTimerModalOpen && !isPoppedOut} isPaused={timerState.isPaused} isMinimized={timerState.isMinimized} disciplineName={plans.flatMap(p => p.disciplines).find(d => d.id === timerState.context.disciplineId)?.name || ''} onPause={pauseTimer} onResume={resumeTimer} onStop={() => { const { finalTime, context } = stopTimer(); if (context.disciplineId && context.topicId && context.planId) handleSaveHistoryLog({ logData: { date: new Date(), category: 'Teoria', studyTime: `${Math.floor(finalTime/3600)}:${Math.floor((finalTime%3600)/60)}:${finalTime%60}`, isTheoryFinished: false, questionsCorrect: 0, questionsIncorrect: 0, countInPlan: true }, disciplineId: context.disciplineId, topicId: context.topicId }); }} onExpand={handleOpenTimerTrigger} onToggleMinimize={() => setMinimized(!timerState.isMinimized)} />
           {planIdToEditCycle && <EditCycleSessionsModal isOpen={isEditCycleSessionsModalOpen} onClose={() => setIsEditCycleSessionsModalOpen(false)} onSave={handleSaveEditedCycleSessions} cycle={allCycles.find(c => c.planId === planIdToEditCycle)!} plans={plans} />}
           <ViewHistoryLogModal isOpen={isViewLogModalOpen} onClose={() => setViewLogModalOpen(false)} log={logToView} />
           <AddExamModal isOpen={isAddExamModalOpen} onClose={() => setIsAddExamModalOpen(false)} onSave={handleSaveExam} examToEdit={editingExam} />
