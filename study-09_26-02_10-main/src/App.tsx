@@ -272,103 +272,130 @@ const App: React.FC = () => {
     };
   }, []);
 
-  const handleOpenTimerInNewTab = React.useCallback(() => {
+  const mountTimerIntoWindow = React.useCallback((targetWindow: Window) => {
+    targetWindow.document.title = 'StudyDay • Cronômetro';
+    targetWindow.document.head.innerHTML = '';
+    targetWindow.document.body.innerHTML = '';
+
+    const charsetMeta = targetWindow.document.createElement('meta');
+    charsetMeta.setAttribute('charset', 'utf-8');
+    targetWindow.document.head.appendChild(charsetMeta);
+
+    const viewportMeta = targetWindow.document.createElement('meta');
+    viewportMeta.name = 'viewport';
+    viewportMeta.content = 'width=device-width, initial-scale=1.0';
+    targetWindow.document.head.appendChild(viewportMeta);
+
+    const styleNodes = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'));
+    styleNodes.forEach((node) => {
+      if (node.tagName === 'LINK') {
+        const linkEl = node as HTMLLinkElement;
+        if (!linkEl.href) return;
+        const clonedLink = targetWindow.document.createElement('link');
+        clonedLink.rel = 'stylesheet';
+        clonedLink.href = linkEl.href;
+        if (linkEl.crossOrigin) clonedLink.crossOrigin = linkEl.crossOrigin;
+        targetWindow.document.head.appendChild(clonedLink);
+      } else if (node.tagName === 'STYLE') {
+        const styleEl = node as HTMLStyleElement;
+        const clonedStyle = targetWindow.document.createElement('style');
+        let cssText = styleEl.textContent || '';
+        if (!cssText) {
+          try {
+            if (styleEl.sheet?.cssRules) {
+              cssText = Array.from(styleEl.sheet.cssRules).map((r) => r.cssText).join('\n');
+            }
+          } catch {
+            // Ignorar stylesheets cross-origin
+          }
+        }
+        clonedStyle.textContent = cssText;
+        targetWindow.document.head.appendChild(clonedStyle);
+      }
+    });
+
+    targetWindow.document.documentElement.classList.add('dark');
+    targetWindow.document.body.className = 'dark bg-[#0f172a] text-slate-100 m-0 min-h-screen';
+    targetWindow.document.body.style.backgroundColor = '#0f172a';
+    targetWindow.document.body.style.color = '#f1f5f9';
+
+    const container = targetWindow.document.createElement('div');
+    container.id = 'studyday-timer-popout-root';
+    targetWindow.document.body.appendChild(container);
+
+    popupWindowRef.current = targetWindow;
+    setPopupContainer(container);
+    setIsPoppedOut(true);
+    setTimerModalOpen(false);
+
+    const handlePopupUnload = () => {
+      closePopupCleanup();
+    };
+    targetWindow.addEventListener('beforeunload', handlePopupUnload);
+    targetWindow.addEventListener('pagehide', handlePopupUnload);
+
+    if (popupCloseIntervalRef.current) {
+      clearInterval(popupCloseIntervalRef.current);
+    }
+    popupCloseIntervalRef.current = setInterval(() => {
+      if (!popupWindowRef.current || popupWindowRef.current.closed) {
+        closePopupCleanup();
+      }
+    }, 500);
+  }, [closePopupCleanup]);
+
+  const handleOpenTimerInNewTab = React.useCallback(async () => {
     if (popupWindowRef.current && !popupWindowRef.current.closed) {
       popupWindowRef.current.focus();
       setTimerModalOpen(false);
       return;
     }
 
-    const popup = window.open(
-      '',
-      'StudyDayTimer',
-      'width=680,height=560,menubar=no,toolbar=no,location=no,status=no'
-    );
+    let targetWindow: Window | null | undefined = null;
 
-    if (!popup) {
+    // Opção A: Document Picture-in-Picture (Chrome/Edge Desktop) — invocada sincronamente no clique
+    const pipApi = (
+      window as Window & {
+        documentPictureInPicture?: {
+          requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
+        };
+      }
+    ).documentPictureInPicture;
+
+    if ('documentPictureInPicture' in window && pipApi?.requestWindow) {
+      try {
+        targetWindow = await pipApi.requestWindow({ width: 520, height: 560 });
+      } catch {
+        targetWindow = null;
+      }
+    }
+
+    // Opção B: Fallback para Nova Guia limpa (_blank, sem width/height)
+    if (!targetWindow) {
+      try {
+        targetWindow = window.open('', '_blank');
+      } catch {
+        targetWindow = null;
+      }
+    }
+
+    if (!targetWindow) {
       showError('Pop-up bloqueado pelo navegador. Permita pop-ups neste site para abrir a Sessão de Estudo em outra janela.');
       return;
     }
 
     try {
-      popup.document.title = 'StudyDay • Cronômetro';
-      popup.document.head.innerHTML = '';
-      popup.document.body.innerHTML = '';
-
-      const charsetMeta = popup.document.createElement('meta');
-      charsetMeta.setAttribute('charset', 'utf-8');
-      popup.document.head.appendChild(charsetMeta);
-
-      const viewportMeta = popup.document.createElement('meta');
-      viewportMeta.name = 'viewport';
-      viewportMeta.content = 'width=device-width, initial-scale=1.0';
-      popup.document.head.appendChild(viewportMeta);
-
-      const styleNodes = Array.from(document.head.querySelectorAll('style, link[rel="stylesheet"]'));
-      styleNodes.forEach((node) => {
-        if (node.tagName === 'LINK') {
-          const linkEl = node as HTMLLinkElement;
-          if (!linkEl.href) return;
-          const clonedLink = popup.document.createElement('link');
-          clonedLink.rel = 'stylesheet';
-          clonedLink.href = linkEl.href;
-          if (linkEl.crossOrigin) clonedLink.crossOrigin = linkEl.crossOrigin;
-          popup.document.head.appendChild(clonedLink);
-        } else if (node.tagName === 'STYLE') {
-          const styleEl = node as HTMLStyleElement;
-          const clonedStyle = popup.document.createElement('style');
-          let cssText = styleEl.textContent || '';
-          if (!cssText) {
-            try {
-              if (styleEl.sheet?.cssRules) {
-                cssText = Array.from(styleEl.sheet.cssRules).map((r) => r.cssText).join('\n');
-              }
-            } catch {
-              // Ignorar stylesheets cross-origin
-            }
-          }
-          clonedStyle.textContent = cssText;
-          popup.document.head.appendChild(clonedStyle);
-        }
-      });
-
-      popup.document.documentElement.classList.add('dark');
-      popup.document.body.className = 'dark bg-[#0f172a] text-slate-100 m-0 min-h-screen';
-      popup.document.body.style.backgroundColor = '#0f172a';
-      popup.document.body.style.color = '#f1f5f9';
-
-      const container = popup.document.createElement('div');
-      container.id = 'studyday-timer-popout-root';
-      popup.document.body.appendChild(container);
-
-      popupWindowRef.current = popup;
-      setPopupContainer(container);
-      setIsPoppedOut(true);
-      setTimerModalOpen(false);
-
-      const handlePopupUnload = () => {
-        closePopupCleanup();
-      };
-      popup.addEventListener('beforeunload', handlePopupUnload);
-
-      if (popupCloseIntervalRef.current) {
-        clearInterval(popupCloseIntervalRef.current);
-      }
-      popupCloseIntervalRef.current = setInterval(() => {
-        if (!popupWindowRef.current || popupWindowRef.current.closed) {
-          closePopupCleanup();
-        }
-      }, 500);
+      mountTimerIntoWindow(targetWindow);
     } catch {
       try {
-        popup.close();
+        targetWindow.close();
       } catch {
         // Ignorar
       }
       closePopupCleanup();
-      showError('Não foi possível abrir a janela da Sessão de Estudo. Verifique as permissões de pop-up.');
+      showError('Não foi possível abrir a janela da Sessão de Estudo. Verifique as permissões do navegador.');
     }
-  }, [closePopupCleanup]);
+  }, [mountTimerIntoWindow, closePopupCleanup]);
 
   const handleClosePopup = React.useCallback(() => {
     const popup = popupWindowRef.current;
