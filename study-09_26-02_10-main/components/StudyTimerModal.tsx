@@ -487,19 +487,23 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         return () => targetWin.removeEventListener('keydown', onKeyDown);
     }, [isOpen, targetDocument]);
 
-    // Atualizar dinamicamente document.title na nova guia / modo standalone
+    // Atualizar dinamicamente document.title na janela pop-out / modo standalone
     React.useEffect(() => {
         if (!isStandalone) return;
         const activeDoc = targetDocument || (typeof document !== 'undefined' ? document : null);
         if (!activeDoc) return;
         if (standaloneOriginalTitleRef.current === null) {
-            standaloneOriginalTitleRef.current = activeDoc.title || 'StudyDay • 00:00:00';
+            standaloneOriginalTitleRef.current = activeDoc.title || 'StudyDay • Cronômetro';
         }
         if (timerState.isAlarmRinging) {
             activeDoc.title = '🔔 META ATINGIDA! | StudyDay';
             return;
         }
-        activeDoc.title = `StudyDay • ${formatTime(displayTime)}`;
+        if (isRunning) {
+            activeDoc.title = `StudyDay • ${formatTime(displayTime)}`;
+        } else {
+            activeDoc.title = standaloneOriginalTitleRef.current || 'StudyDay • Cronômetro';
+        }
     }, [isStandalone, targetDocument, isRunning, displayTime, timerState.isAlarmRinging]);
 
     React.useEffect(() => {

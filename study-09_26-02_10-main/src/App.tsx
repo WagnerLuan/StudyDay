@@ -273,7 +273,7 @@ const App: React.FC = () => {
   }, []);
 
   const mountTimerIntoWindow = React.useCallback((targetWindow: Window) => {
-    targetWindow.document.title = 'StudyDay • 00:00:00';
+    targetWindow.document.title = 'StudyDay • Cronômetro';
     targetWindow.document.head.innerHTML = '';
     targetWindow.document.body.innerHTML = '';
 
@@ -344,30 +344,56 @@ const App: React.FC = () => {
     }, 500);
   }, [closePopupCleanup]);
 
-  const handleOpenTimerInNewTab = React.useCallback(() => {
+  const handleOpenTimerInNewTab = React.useCallback(async () => {
     if (popupWindowRef.current && !popupWindowRef.current.closed) {
       popupWindowRef.current.focus();
       setTimerModalOpen(false);
       return;
     }
 
-    const newTab = window.open('', '_blank');
+    let targetWindow: Window | null | undefined = null;
 
-    if (!newTab) {
-      showError('Pop-up bloqueado pelo navegador. Permita pop-ups neste site para abrir a Sessão de Estudo em uma nova guia.');
+    // Opção A: Document Picture-in-Picture (Chrome/Edge Desktop) — invocada sincronamente no clique
+    const pipApi = (
+      window as Window & {
+        documentPictureInPicture?: {
+          requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
+        };
+      }
+    ).documentPictureInPicture;
+
+    if ('documentPictureInPicture' in window && pipApi?.requestWindow) {
+      try {
+        targetWindow = await pipApi.requestWindow({ width: 520, height: 560 });
+      } catch {
+        targetWindow = null;
+      }
+    }
+
+    // Opção B: Fallback para Nova Guia limpa (_blank, sem width/height)
+    if (!targetWindow) {
+      try {
+        targetWindow = window.open('', '_blank');
+      } catch {
+        targetWindow = null;
+      }
+    }
+
+    if (!targetWindow) {
+      showError('Pop-up bloqueado pelo navegador. Permita pop-ups neste site para abrir a Sessão de Estudo em outra janela.');
       return;
     }
 
     try {
-      mountTimerIntoWindow(newTab);
+      mountTimerIntoWindow(targetWindow);
     } catch {
       try {
-        newTab.close();
+        targetWindow.close();
       } catch {
         // Ignorar
       }
       closePopupCleanup();
-      showError('Não foi possível abrir a nova guia da Sessão de Estudo. Verifique as permissões do navegador.');
+      showError('Não foi possível abrir a janela da Sessão de Estudo. Verifique as permissões do navegador.');
     }
   }, [mountTimerIntoWindow, closePopupCleanup]);
 
