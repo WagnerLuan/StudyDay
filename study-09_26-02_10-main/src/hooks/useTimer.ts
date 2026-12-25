@@ -34,6 +34,7 @@ export interface TimerState {
 }
 
 const STORAGE_KEY = 'studyday_timer_state';
+const HANDOFF_STORAGE_KEY = 'studyday_timer_handoff';
 
 const initialState: TimerState = {
     mode: 'cronometro',
@@ -51,8 +52,83 @@ const initialState: TimerState = {
     isMinimized: false
 };
 
+const isTimerViewUrl = (): boolean => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('view') === 'timer';
+};
+
 export const useTimer = () => {
     const [state, setState] = React.useState<TimerState>(() => {
+        if (typeof window === 'undefined') return initialState;
+
+        if (isTimerViewUrl()) {
+            const handoffRaw = localStorage.getItem(HANDOFF_STORAGE_KEY);
+            if (handoffRaw) {
+                try {
+                    const handoff = JSON.parse(handoffRaw);
+                    if (handoff && typeof handoff === 'object') {
+                        const mode: 'cronometro' | 'timer' = handoff.mode === 'timer' ? 'timer' : 'cronometro';
+                        const wasRunning = Boolean(handoff.wasRunning);
+                        const savedSeconds = Math.max(0, Math.floor(Number(handoff.seconds) || 0));
+                        const alarmGoalSeconds = Math.max(0, Math.floor(Number(handoff.alarmGoalSeconds) || 0));
+                        const savedAt = typeof handoff.savedAt === 'number' ? handoff.savedAt : Date.now();
+
+                        if (mode === 'timer') {
+                            const timerDuration = Math.max(
+                                1,
+                                Math.floor(Number(handoff.timerDuration) || alarmGoalSeconds || savedSeconds || initialState.timerDuration)
+                            );
+                            const remaining = Math.min(timerDuration, savedSeconds);
+                            const accumulatedTime = Math.max(0, timerDuration - remaining);
+                            return {
+                                ...initialState,
+                                mode: 'timer',
+                                isActive: Boolean(handoff.isActive || wasRunning || accumulatedTime > 0),
+                                isPaused: !wasRunning,
+                                startTime: wasRunning ? savedAt : null,
+                                accumulatedTime,
+                                timerDuration,
+                                alarmEnabled: handoff.beepEnabled !== undefined ? Boolean(handoff.beepEnabled) : true,
+                                isMuted: Boolean(handoff.isMuted),
+                                isAlarmRinging: false,
+                                hasTriggeredAlarm: false,
+                                context: {
+                                    planId: handoff.planId || null,
+                                    disciplineId: handoff.subjectId || null,
+                                    topicId: handoff.topicId || null,
+                                    revisionId: handoff.revisionId || undefined,
+                                },
+                                isMinimized: false,
+                            };
+                        }
+
+                        return {
+                            ...initialState,
+                            mode: 'cronometro',
+                            isActive: Boolean(handoff.isActive || wasRunning || savedSeconds > 0),
+                            isPaused: !wasRunning,
+                            startTime: wasRunning ? savedAt : null,
+                            accumulatedTime: savedSeconds,
+                            stopwatchGoalSeconds: alarmGoalSeconds,
+                            alarmEnabled: handoff.beepEnabled !== undefined ? Boolean(handoff.beepEnabled) : true,
+                            isMuted: Boolean(handoff.isMuted),
+                            isAlarmRinging: false,
+                            hasTriggeredAlarm: false,
+                            context: {
+                                planId: handoff.planId || null,
+                                disciplineId: handoff.subjectId || null,
+                                topicId: handoff.topicId || null,
+                                revisionId: handoff.revisionId || undefined,
+                            },
+                            isMinimized: false,
+                        };
+                    }
+                } catch {
+                    // Ignorar snapshot inválido e seguir para STORAGE_KEY
+                }
+            }
+        }
+
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved) {
             try {
@@ -68,6 +144,16 @@ export const useTimer = () => {
         }
         return initialState;
     });
+
+    React.useEffect(() => {
+        if (isTimerViewUrl()) {
+            try {
+                localStorage.removeItem(HANDOFF_STORAGE_KEY);
+            } catch {
+                // Ignorar
+            }
+        }
+    }, []);
 
     const [displayTime, setDisplayTime] = React.useState(0);
     const stateRef = React.useRef<TimerState>(state);

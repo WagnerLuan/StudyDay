@@ -25,8 +25,6 @@ interface StudyTimerModalProps {
     onSetTimerDuration: (seconds: number) => void;
     onAddOneMinute: () => void;
     isStandalone?: boolean;
-    targetDocument?: Document | null;
-    onOpenInNewTab?: () => void;
     onBackToSystem?: () => void;
     onRequestLogModal?: (elapsedTime: string, disciplineId: string, topicId: string, planId: string, revisionId?: string) => void;
 }
@@ -102,8 +100,6 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     onSetTimerDuration,
     onAddOneMinute,
     isStandalone = false,
-    targetDocument = null,
-    onOpenInNewTab,
     onBackToSystem,
     onRequestLogModal,
 }) => {
@@ -124,8 +120,7 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
 
     React.useEffect(() => {
         if (!isOpen) return;
-        const activeDoc = targetDocument || (typeof document !== 'undefined' ? document : null);
-        const isEditingGoal = activeDoc?.activeElement?.id === 'alarm-goal-input';
+        const isEditingGoal = typeof document !== 'undefined' && document.activeElement?.id === 'alarm-goal-input';
         if (timerState.mode === 'timer') {
             setTimerInput(formatTimerField(timerState.timerDuration));
             if (!isEditingGoal) {
@@ -134,7 +129,7 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         } else if (!isEditingGoal) {
             setAlarmGoalInput(formatTime(timerState.stopwatchGoalSeconds));
         }
-    }, [isOpen, targetDocument, timerState.mode, timerState.timerDuration, timerState.stopwatchGoalSeconds]);
+    }, [isOpen, timerState.mode, timerState.timerDuration, timerState.stopwatchGoalSeconds]);
 
     const exitBrowserFullscreenIfNeeded = React.useCallback(() => {
         if (typeof document !== 'undefined' && document.fullscreenElement && enteredBrowserFullscreenRef.current) {
@@ -479,43 +474,37 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     };
 
     React.useEffect(() => {
-        if (!isOpen) return;
-        const targetWin = targetDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
-        if (!targetWin) return;
+        if (!isOpen || typeof window === 'undefined') return;
         const onKeyDown = (e: KeyboardEvent) => keydownHandlerRef.current(e);
-        targetWin.addEventListener('keydown', onKeyDown);
-        return () => targetWin.removeEventListener('keydown', onKeyDown);
-    }, [isOpen, targetDocument]);
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen]);
 
-    // Atualizar dinamicamente document.title na janela pop-out / modo standalone
+    // Atualizar dinamicamente document.title na nova guia (?view=timer)
     React.useEffect(() => {
-        if (!isStandalone) return;
-        const activeDoc = targetDocument || (typeof document !== 'undefined' ? document : null);
-        if (!activeDoc) return;
+        if (!isStandalone || typeof document === 'undefined') return;
         if (standaloneOriginalTitleRef.current === null) {
-            standaloneOriginalTitleRef.current = activeDoc.title || 'StudyDay • Cronômetro';
+            standaloneOriginalTitleRef.current = document.title || 'StudyDay';
         }
         if (timerState.isAlarmRinging) {
-            activeDoc.title = '🔔 META ATINGIDA! | StudyDay';
+            document.title = '🔔 META ATINGIDA! | StudyDay';
             return;
         }
         if (isRunning) {
-            activeDoc.title = `StudyDay • ${formatTime(displayTime)}`;
+            document.title = `StudyDay • ${formatTime(displayTime)}`;
         } else {
-            activeDoc.title = standaloneOriginalTitleRef.current || 'StudyDay • Cronômetro';
+            document.title = standaloneOriginalTitleRef.current || 'StudyDay';
         }
-    }, [isStandalone, targetDocument, isRunning, displayTime, timerState.isAlarmRinging]);
+    }, [isStandalone, isRunning, displayTime, timerState.isAlarmRinging]);
 
     React.useEffect(() => {
-        if (!isStandalone) return;
-        const activeDoc = targetDocument || (typeof document !== 'undefined' ? document : null);
-        if (!activeDoc) return;
+        if (!isStandalone || typeof document === 'undefined') return;
         return () => {
             if (standaloneOriginalTitleRef.current !== null && !timerState.isAlarmRinging) {
-                activeDoc.title = standaloneOriginalTitleRef.current;
+                document.title = standaloneOriginalTitleRef.current;
             }
         };
-    }, [isStandalone, targetDocument, timerState.isAlarmRinging]);
+    }, [isStandalone, timerState.isAlarmRinging]);
 
     if (!isOpen) return null;
 
@@ -580,20 +569,54 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     );
 
     const renderOpenInNewTabButton = () => {
-        if (!onOpenInNewTab) return null;
+        if (isStandalone || typeof window === 'undefined') return null;
         return (
-            <button
-                type="button"
-                onClick={(e) => {
-                    e.currentTarget.blur();
-                    onOpenInNewTab();
+            <a
+                href={`${window.location.origin}${window.location.pathname}?view=timer`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                    const elapsedOrRemainingSeconds =
+                        timerState.mode === 'timer'
+                            ? displayTime
+                            : timerState.isActive && !timerState.isPaused && timerState.startTime
+                                ? timerState.accumulatedTime + Math.floor((Date.now() - timerState.startTime) / 1000)
+                                : timerState.accumulatedTime;
+
+                    try {
+                        localStorage.setItem(
+                            'studyday_timer_handoff',
+                            JSON.stringify({
+                                planId: timerState.context.planId,
+                                subjectId: timerState.context.disciplineId,
+                                topicId: timerState.context.topicId,
+                                revisionId: timerState.context.revisionId,
+                                mode: timerState.mode,
+                                seconds: elapsedOrRemainingSeconds,
+                                timerDuration: timerState.timerDuration,
+                                alarmGoalSeconds: activeGoalSeconds,
+                                beepEnabled: timerState.alarmEnabled,
+                                isMuted: timerState.isMuted,
+                                isActive: timerState.isActive,
+                                wasRunning: timerState.isActive && !timerState.isPaused,
+                                savedAt: Date.now(),
+                            })
+                        );
+                    } catch {
+                        // Ignorar erro de storage
+                    }
+
+                    if (timerState.isActive && !timerState.isPaused) {
+                        onPause();
+                    }
+                    handleCloseModal();
                 }}
                 title="Abrir em nova guia"
                 aria-label="Abrir em nova guia"
-                className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-colors inline-flex items-center justify-center"
             >
                 <ExternalLink className="w-4 h-4" />
-            </button>
+            </a>
         );
     };
 
