@@ -2,6 +2,7 @@ import * as React from 'react';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import { GeneratedCycle, StudySession } from '../types';
 import { RestartIcon, EditIcon, TrashIcon, ClockIcon, PlayIcon, PlusIcon, FileTextIcon } from '../constants';
+import { isCycleSessionCompleted, partitionCycleSessions } from '../src/utils/cycleUtils';
 
 
 interface AlgorithmSuggestionProps {
@@ -94,7 +95,7 @@ const StudySequenceList: React.FC<{
         <div className="flex-grow overflow-y-auto pr-2 space-y-2 custom-scrollbar">
             {sessions.map(session => {
                 const progress = session.totalTime > 0 ? (session.studiedTime / session.totalTime) * 100 : 0;
-                const isCompleted = session.status === 'Concluído';
+                const isCompleted = isCycleSessionCompleted(session);
 
                 return (
                     <div key={session.id} className="group bg-gray-700/30 hover:bg-gray-700/50 rounded-lg p-3 border-l-4 transition-all" style={{ borderColor: session.disciplineColor }}>
@@ -207,16 +208,22 @@ interface GeneratedPlanDashboardProps {
 const GeneratedPlanDashboard: React.FC<GeneratedPlanDashboardProps> = ({ cycle, planName, onRegisterManualStudy, onStartStudy, onEdit, onRemove, onStartNextCycle, onViewEdital }) => {
     const [activeTab, setActiveTab] = React.useState<'sequence' | 'completed'>('sequence');
 
+    const { pending: pendingSessions, completed: completedSessions } = React.useMemo(
+        () => partitionCycleSessions([...cycle.studySequence, ...cycle.completedStudies]),
+        [cycle.studySequence, cycle.completedStudies]
+    );
+
     const progressPercent = cycle.weeklyProgress.total > 0 ? (cycle.weeklyProgress.completed / cycle.weeklyProgress.total) * 100 : 0;
-    const isCycleCompleted = cycle.studySequence.length === 0;
+    const isCycleCompleted = pendingSessions.length === 0 && completedSessions.length > 0;
 
     const chartData = React.useMemo(() => {
+        const allSessions = [...pendingSessions, ...completedSessions];
         return cycle.currentCycle.distribution.map(item => {
-            const totalPlannedForDisc = [...cycle.studySequence, ...cycle.completedStudies]
+            const totalPlannedForDisc = allSessions
                 .filter(s => s.disciplineName === item.name)
                 .reduce((sum, s) => sum + s.totalTime, 0);
             
-            const totalStudiedForDisc = [...cycle.studySequence, ...cycle.completedStudies]
+            const totalStudiedForDisc = allSessions
                 .filter(s => s.disciplineName === item.name)
                 .reduce((sum, s) => sum + s.studiedTime, 0);
             
@@ -228,7 +235,7 @@ const GeneratedPlanDashboard: React.FC<GeneratedPlanDashboardProps> = ({ cycle, 
                 isCompleted: isFullyCompleted
             };
         });
-    }, [cycle]);
+    }, [cycle.currentCycle, pendingSessions, completedSessions]);
 
     return (
         <div className="space-y-6 bg-gray-900/30 p-6 rounded-2xl border border-gray-800">
@@ -291,9 +298,9 @@ const GeneratedPlanDashboard: React.FC<GeneratedPlanDashboardProps> = ({ cycle, 
                             </nav>
                         </div>
                         {activeTab === 'sequence' ? (
-                            <StudySequenceList sessions={cycle.studySequence} title="Próximos Estudos" onRegisterManualStudy={onRegisterManualStudy} onStartStudy={onStartStudy} onViewEdital={onViewEdital} />
+                            <StudySequenceList sessions={pendingSessions} title="Próximos Estudos" onRegisterManualStudy={onRegisterManualStudy} onStartStudy={onStartStudy} onViewEdital={onViewEdital} />
                         ) : (
-                            <StudySequenceList sessions={cycle.completedStudies} title="Concluídos Recentemente" onRegisterManualStudy={onRegisterManualStudy} onStartStudy={onStartStudy} onViewEdital={onViewEdital} />
+                            <StudySequenceList sessions={completedSessions} title="Concluídos Recentemente" onRegisterManualStudy={onRegisterManualStudy} onStartStudy={onStartStudy} onViewEdital={onViewEdital} />
                         )}
                     </div>
                 </div>

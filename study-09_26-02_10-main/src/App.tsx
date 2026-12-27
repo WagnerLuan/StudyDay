@@ -39,6 +39,7 @@ import { parseDate, getTodayAsYYYYMMDDLocal, formatDateToYYYYMMDD } from './util
 import { parseTimeToMinutes } from './utils/timeUtils';
 import { DEFAULT_STREAK, recalculateStreakFromEntries, sincronizarOfensivaUsuario as syncUserStreakFromDB, StudyLogEntry } from './utils/streakUtils';
 import { ParsedDisciplineImport } from './utils/excelPlanUtils';
+import { isCycleSessionCompleted, partitionCycleSessions } from './utils/cycleUtils';
 
 import EditCycleSessionsModal from '../components/EditCycleSessionsModal';
 import ViewHistoryLogModal from '../components/ViewHistoryLogModal';
@@ -96,26 +97,28 @@ const recalculatePlanStats = (plan: StudyPlan): StudyPlan => {
 };
 
 const applyLogChangeToCycle = (cycle: GeneratedCycle, disciplineId: string, minutesDelta: number, logId: string): GeneratedCycle => {
-    const updatedCycle = JSON.parse(JSON.stringify(cycle));
+    const updatedCycle: GeneratedCycle = JSON.parse(JSON.stringify(cycle));
+    const originalOrder: StudySession[] = [
+        ...updatedCycle.studySequence,
+        ...updatedCycle.completedStudies,
+    ];
     let remaining = minutesDelta;
 
     if (minutesDelta > 0) {
-        const sessions = [...updatedCycle.studySequence];
-        const newlyCompleted: StudySession[] = [];
+        const { pending, completed } = partitionCycleSessions(originalOrder, originalOrder);
         let lastAffectedSession: StudySession | null = null;
         
-        for (let i = 0; i < sessions.length && remaining > 0; i++) {
-            if (sessions[i].disciplineId === disciplineId && sessions[i].status === 'Pendente') {
-                const needed = sessions[i].totalTime - sessions[i].studiedTime;
+        for (let i = 0; i < pending.length && remaining > 0; i++) {
+            if (pending[i].disciplineId === disciplineId && pending[i].totalTime > 0) {
+                const needed = Math.max(0, pending[i].totalTime - pending[i].studiedTime);
                 const added = Math.min(needed, remaining);
-                sessions[i].studiedTime += added;
+                pending[i].studiedTime += added;
                 remaining -= added;
-                lastAffectedSession = sessions[i];
+                lastAffectedSession = pending[i];
                 
-                if (sessions[i].studiedTime >= sessions[i].totalTime) {
-                    sessions[i].status = 'Concluído';
-                    sessions[i].historyLogId = logId;
-                    newlyCompleted.push(sessions[i]);
+                if (isCycleSessionCompleted(pending[i])) {
+                    pending[i].status = 'Concluído';
+                    pending[i].historyLogId = logId;
                 }
             }
         }
@@ -124,7 +127,7 @@ const applyLogChangeToCycle = (cycle: GeneratedCycle, disciplineId: string, minu
             if (lastAffectedSession) {
                 lastAffectedSession.studiedTime += remaining;
             } else {
-                const lastCompleted = updatedCycle.completedStudies
+                const lastCompleted = completed
                     .filter((s: StudySession) => s.disciplineId === disciplineId)
                     .slice(-1)[0];
                 if (lastCompleted) {
@@ -134,36 +137,43 @@ const applyLogChangeToCycle = (cycle: GeneratedCycle, disciplineId: string, minu
             remaining = 0;
         }
         
-        updatedCycle.studySequence = sessions.filter(s => s.status === 'Pendente');
-        updatedCycle.completedStudies = [...updatedCycle.completedStudies, ...newlyCompleted];
+        const repartitioned = partitionCycleSessions([...pending, ...completed], originalOrder);
+        updatedCycle.studySequence = repartitioned.pending;
+        updatedCycle.completedStudies = repartitioned.completed;
     } else if (minutesDelta < 0) {
         let toRemove = Math.abs(remaining);
-        const completed = [...updatedCycle.completedStudies];
-        const restored: StudySession[] = [];
-        
+        const { pending, completed } = partitionCycleSessions(originalOrder, originalOrder);
+
+        // 1. Prioriza sessões concluídas vinculadas diretamente ao registro alterado/excluído
         for (let i = completed.length - 1; i >= 0 && toRemove > 0; i--) {
-            if (completed[i].disciplineId === disciplineId && completed[i].historyLogId === logId) {
-                const amount = completed[i].studiedTime;
+            if (completed[i].disciplineId === disciplineId && completed[i].historyLogId === logId && completed[i].studiedTime > 0) {
+                const amount = Math.min(completed[i].studiedTime, toRemove);
+                completed[i].studiedTime = Math.max(0, completed[i].studiedTime - amount);
                 toRemove -= amount;
-                completed[i].studiedTime = 0;
-                completed[i].status = 'Pendente';
-                delete completed[i].historyLogId;
-                restored.unshift(completed[i]);
-                completed.splice(i, 1);
             }
         }
-        
-        const pending = [...updatedCycle.studySequence];
+
+        // 2. Desconta de sessões pendentes da mesma disciplina
         for (let i = pending.length - 1; i >= 0 && toRemove > 0; i--) {
             if (pending[i].disciplineId === disciplineId && pending[i].studiedTime > 0) {
                 const amount = Math.min(pending[i].studiedTime, toRemove);
-                pending[i].studiedTime -= amount;
+                pending[i].studiedTime = Math.max(0, pending[i].studiedTime - amount);
                 toRemove -= amount;
             }
         }
-        
-        updatedCycle.completedStudies = completed;
-        updatedCycle.studySequence = [...restored, ...pending];
+
+        // 3. Caso ainda reste tempo a descontar (ex: sessão concluída por múltiplos logs), desconta das demais concluídas da disciplina
+        for (let i = completed.length - 1; i >= 0 && toRemove > 0; i--) {
+            if (completed[i].disciplineId === disciplineId && completed[i].studiedTime > 0) {
+                const amount = Math.min(completed[i].studiedTime, toRemove);
+                completed[i].studiedTime = Math.max(0, completed[i].studiedTime - amount);
+                toRemove -= amount;
+            }
+        }
+
+        const repartitioned = partitionCycleSessions([...pending, ...completed], originalOrder);
+        updatedCycle.studySequence = repartitioned.pending;
+        updatedCycle.completedStudies = repartitioned.completed;
     }
 
     updatedCycle.weeklyProgress.completed += (minutesDelta / 60);
@@ -1166,12 +1176,13 @@ const App: React.FC = () => {
         const cycle = allCycles.find(c => c.planId === planIdToEditCycle);
         if (!cycle) return;
 
-        const pending = updatedSessions.filter(s => s.status === 'Pendente');
-        const completed = updatedSessions.filter(s => s.status === 'Concluído');
-        const totalMinutes = updatedSessions.reduce((sum, s) => sum + s.totalTime, 0);
+        const originalOrder = [...cycle.studySequence, ...cycle.completedStudies];
+        const { pending, completed } = partitionCycleSessions(updatedSessions, originalOrder);
+        const normalizedSessions = [...pending, ...completed];
+        const totalMinutes = normalizedSessions.reduce((sum, s) => sum + s.totalTime, 0);
 
         const discMap = new Map<string, { name: string, time: number, color: string }>();
-        updatedSessions.forEach(s => {
+        normalizedSessions.forEach(s => {
             const curr = discMap.get(s.disciplineId) || { name: s.disciplineName, time: 0, color: s.disciplineColor };
             curr.time += s.totalTime;
             discMap.set(s.disciplineId, curr);
@@ -1181,7 +1192,7 @@ const App: React.FC = () => {
             name: d.name, value: totalMinutes > 0 ? (d.time / totalMinutes) * 100 : 0, color: d.color
         }));
 
-        const updatedCycleData = {
+        const updatedCycleData: GeneratedCycle = {
             ...cycle,
             studySequence: pending,
             completedStudies: completed,
@@ -1193,6 +1204,7 @@ const App: React.FC = () => {
         }).eq('id', cycle.id).eq('user_id', session.user.id);
 
         if (error) throw error;
+        setAllCycles(prev => prev.map(c => c.id === cycle.id ? updatedCycleData : c));
         showSuccess("Ciclo atualizado!");
         fetchPlans(session.user.id);
     } catch (e: any) { showError("Erro: " + e.message); }
