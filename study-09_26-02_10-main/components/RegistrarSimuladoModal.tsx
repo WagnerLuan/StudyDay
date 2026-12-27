@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Simulado, SimuladoDiscipline, StudyPlan } from '../types';
 import { XIcon, TrashIcon } from '../constants';
+import { ArrowUpDown, ArrowDownAZ, ArrowUpZA } from 'lucide-react';
 
 interface RegistrarSimuladoModalProps {
     isOpen: boolean;
@@ -18,9 +19,11 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
     const [examBoard, setExamBoard] = React.useState('');
     const [timeSpent, setTimeSpent] = React.useState('00:00:00');
     const [disciplines, setDisciplines] = React.useState<SimuladoDiscipline[]>([]);
+    const [sortOrder, setSortOrder] = React.useState<'default' | 'asc' | 'desc'>('default');
 
     React.useEffect(() => {
         if (isOpen) {
+            setSortOrder('default');
             if (simuladoToEdit) {
                 setPlanId(simuladoToEdit.plan_id);
                 setDate(simuladoToEdit.date);
@@ -81,6 +84,28 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
     const handleRemoveDiscipline = (id: string) => {
         setDisciplines(prev => prev.filter(d => d.id !== id));
     };
+
+    const handleToggleSortOrder = () => {
+        setSortOrder(prev => {
+            if (prev === 'default') return 'asc';
+            if (prev === 'asc') return 'desc';
+            return 'default';
+        });
+    };
+
+    const displayedDisciplines = React.useMemo(() => {
+        if (sortOrder === 'asc') {
+            return [...disciplines].sort((a, b) =>
+                a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' })
+            );
+        }
+        if (sortOrder === 'desc') {
+            return [...disciplines].sort((a, b) =>
+                b.name.localeCompare(a.name, 'pt-BR', { sensitivity: 'base' })
+            );
+        }
+        return disciplines;
+    }, [disciplines, sortOrder]);
 
     // Cálculo em tempo real dos totais acumulados de todas as disciplinas
     const totals = React.useMemo(() => {
@@ -215,7 +240,47 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                         <table className="w-full text-left text-sm border-collapse">
                             <thead className="bg-gray-900 sticky top-0 z-10 border-b border-gray-700 shadow-xs">
                                 <tr>
-                                    <th className="p-3 w-2/5 font-semibold text-gray-300">Disciplina</th>
+                                    <th className="p-3 w-2/5 font-semibold text-gray-300">
+                                        <button
+                                            type="button"
+                                            onClick={handleToggleSortOrder}
+                                            className="inline-flex items-center gap-2 group cursor-pointer select-none focus:outline-none"
+                                            title={
+                                                sortOrder === 'default'
+                                                    ? 'Ordenar disciplinas de A a Z'
+                                                    : sortOrder === 'asc'
+                                                      ? 'Ordenar disciplinas de Z a A'
+                                                      : 'Voltar para a ordem original do plano'
+                                            }
+                                            aria-label={
+                                                sortOrder === 'default'
+                                                    ? 'Disciplina: ordem original. Clique para ordenar de A a Z.'
+                                                    : sortOrder === 'asc'
+                                                      ? 'Disciplina: ordenada de A a Z. Clique para ordenar de Z a A.'
+                                                      : 'Disciplina: ordenada de Z a A. Clique para voltar à ordem original.'
+                                            }
+                                        >
+                                            <span className="group-hover:text-white transition-colors">Disciplina</span>
+                                            {sortOrder === 'default' && (
+                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-slate-800/80 text-slate-400 border border-slate-700/80 group-hover:text-slate-200 transition-colors">
+                                                    <ArrowUpDown className="w-3 h-3" />
+                                                    A-Z
+                                                </span>
+                                            )}
+                                            {sortOrder === 'asc' && (
+                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/40 transition-colors">
+                                                    <ArrowDownAZ className="w-3.5 h-3.5" />
+                                                    A-Z
+                                                </span>
+                                            )}
+                                            {sortOrder === 'desc' && (
+                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/40 transition-colors">
+                                                    <ArrowUpZA className="w-3.5 h-3.5" />
+                                                    Z-A
+                                                </span>
+                                            )}
+                                        </button>
+                                    </th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Peso</th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Certas</th>
                                     <th className="p-3 text-center font-semibold text-gray-300">Erradas</th>
@@ -227,7 +292,7 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-700/60">
-                                {disciplines.map(d => {
+                                {displayedDisciplines.map(d => {
                                     const weight = Number(d.weight) || 0;
                                     const correctQ = Math.max(0, Number(d.correctAnswers) || 0);
                                     const incorrectQ = Math.max(0, Number(d.incorrectAnswers) || 0);
