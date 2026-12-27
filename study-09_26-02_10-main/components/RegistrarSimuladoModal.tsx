@@ -9,9 +9,24 @@ interface RegistrarSimuladoModalProps {
     onSave: (simulado: Omit<Simulado, 'id'> & { id?: string }) => void;
     plans: StudyPlan[];
     simuladoToEdit?: Simulado | null;
+    defaultPlanId?: string;
 }
 
-const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen, onClose, onSave, plans, simuladoToEdit }) => {
+const buildDisciplinesForPlan = (plan?: StudyPlan): SimuladoDiscipline[] => {
+    if (!plan) return [];
+    const timestamp = Date.now();
+    return plan.disciplines.map((d, index) => ({
+        id: `disc-${index}-${timestamp}`,
+        name: d.name,
+        weight: 1,
+        totalQuestions: 0,
+        correctAnswers: 0,
+        incorrectAnswers: 0,
+        blankAnswers: 0
+    }));
+};
+
+const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen, onClose, onSave, plans, simuladoToEdit, defaultPlanId }) => {
     const [planId, setPlanId] = React.useState('');
     const [date, setDate] = React.useState(new Date().toISOString().split('T')[0]);
     const [name, setName] = React.useState('');
@@ -33,35 +48,31 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                 setTimeSpent(simuladoToEdit.timeSpent);
                 setDisciplines(simuladoToEdit.disciplines);
             } else {
-                setPlanId(plans.length > 0 ? plans[0].id : '');
+                const resolvedPlanId =
+                    defaultPlanId && plans.some(p => p.id === defaultPlanId)
+                        ? defaultPlanId
+                        : plans.length > 0
+                          ? plans[0].id
+                          : '';
+                const selectedPlan = plans.find(p => p.id === resolvedPlanId);
+                setPlanId(resolvedPlanId);
                 setDate(new Date().toISOString().split('T')[0]);
                 setName('');
                 setExamStyle('Múltipla Escolha');
                 setExamBoard('');
                 setTimeSpent('00:00:00');
-                setDisciplines([]);
+                setDisciplines(buildDisciplinesForPlan(selectedPlan));
             }
         }
-    }, [isOpen, simuladoToEdit, plans]);
+    }, [isOpen, simuladoToEdit, plans, defaultPlanId]);
 
-    // Carregar disciplinas automaticamente ao selecionar um plano
-    React.useEffect(() => {
-        if (planId && !simuladoToEdit) {
-            const selectedPlan = plans.find(p => p.id === planId);
-            if (selectedPlan) {
-                const planDisciplines: SimuladoDiscipline[] = selectedPlan.disciplines.map((d, index) => ({
-                    id: `disc-${index}-${Date.now()}`,
-                    name: d.name,
-                    weight: 1,
-                    totalQuestions: 0,
-                    correctAnswers: 0,
-                    incorrectAnswers: 0,
-                    blankAnswers: 0
-                }));
-                setDisciplines(planDisciplines);
-            }
+    const handlePlanChange = (nextPlanId: string) => {
+        setPlanId(nextPlanId);
+        if (!simuladoToEdit) {
+            const selectedPlan = plans.find(p => p.id === nextPlanId);
+            setDisciplines(buildDisciplinesForPlan(selectedPlan));
         }
-    }, [planId, plans, simuladoToEdit]);
+    };
 
     const handleDisciplineChange = (id: string, field: keyof SimuladoDiscipline, value: string | number) => {
         const parsed = value === '' ? 0 : Number(value);
@@ -203,7 +214,7 @@ const RegistrarSimuladoModal: React.FC<RegistrarSimuladoModalProps> = ({ isOpen,
                             <label className="text-xs font-bold text-gray-400 uppercase">Plano de Estudo</label>
                             <select 
                                 value={planId} 
-                                onChange={e => setPlanId(e.target.value)} 
+                                onChange={e => handlePlanChange(e.target.value)} 
                                 className="w-full bg-gray-700 p-2 rounded-md border border-gray-600 focus:ring-emerald-500 focus:border-emerald-500"
                                 disabled={!!simuladoToEdit}
                             >

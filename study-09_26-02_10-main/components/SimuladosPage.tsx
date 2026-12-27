@@ -382,6 +382,16 @@ const SimuladosPage: React.FC<SimuladosPageProps> = ({
         }
     }, [availableDisciplines, selectedDisciplineFilter]);
 
+    const defaultPlanId = React.useMemo(() => {
+        const validFilteredIds = selectedFilterPlanIds.filter(
+            id => id && id !== 'all' && plans.some(p => p.id === id)
+        );
+        if (validFilteredIds.length >= 1) {
+            return validFilteredIds[0];
+        }
+        return plans.length > 0 ? plans[0].id : '';
+    }, [selectedFilterPlanIds, plans]);
+
     const handleOpenCreate = () => {
         setSimuladoToEdit(null);
         setIsModalOpen(true);
@@ -741,6 +751,7 @@ const SimuladosPage: React.FC<SimuladosPageProps> = ({
                 onSave={handleSave}
                 plans={plans}
                 simuladoToEdit={simuladoToEdit}
+                defaultPlanId={defaultPlanId}
             />
         </>
     );
