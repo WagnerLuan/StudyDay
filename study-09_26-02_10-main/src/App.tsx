@@ -1007,7 +1007,21 @@ const App: React.FC = () => {
         }
       }
 
-      if (logModalContext?.blockId) await supabase.from('study_blocks').update({ last_completed_date: logData.date.toISOString().split('T')[0] }).eq('id', logModalContext.blockId);
+      if (logModalContext?.blockId) {
+        const completedDateStr = logData.date.toISOString().split('T')[0];
+        await supabase
+          .from('study_blocks')
+          .update({ last_completed_date: completedDateStr })
+          .eq('id', logModalContext.blockId)
+          .eq('user_id', userId);
+        setStudyBlocks(prev =>
+          prev.map(b =>
+            b.id === logModalContext.blockId
+              ? { ...b, last_completed_date: completedDateStr }
+              : b
+          )
+        );
+      }
 
       if (logData.countInPlan && currentCycle) {
         currentCycle = applyLogChangeToCycle(currentCycle, disciplineId, newTimeInMinutes, logId);
@@ -1357,7 +1371,11 @@ const App: React.FC = () => {
   const handleCompleteStudyBlock = (block: StudyBlock, date: string) => {
     const plan = plans.find(p => p.id === block.plan_id) || plans.find(p => p.disciplines.some(d => d.id === block.discipline_id)) || plans[0];
     const disc = plan?.disciplines.find(d => d.id === block.discipline_id);
-    const topic = disc?.topicsList?.find(t => t.id === block.topic_id || t.name === block.topic_name);
+    const topic = disc?.topicsList?.find(
+      t =>
+        (block.topic_id && t.id === block.topic_id) ||
+        (block.topic_name && t.name === block.topic_name)
+    );
 
     let matchingRevisionId: string | undefined = undefined;
     if (disc?.revisions) {

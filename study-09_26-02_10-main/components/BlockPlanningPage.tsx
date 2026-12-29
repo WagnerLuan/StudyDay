@@ -7,6 +7,29 @@ import BlockDetailModal from './BlockDetailModal';
 import PlanFilter from './PlanFilter';
 import BlockExcelImportModal from './BlockExcelImportModal';
 import { ParsedBlockImport, downloadBlockExcelTemplate } from '../src/utils/excelBlockUtils';
+import { stripTopicPrefix } from '../src/utils/topicUtils';
+
+const normalizeTopicForMatch = (raw?: string | null): string => {
+    if (!raw || typeof raw !== 'string') return '';
+    const stripped = stripTopicPrefix(raw);
+    const normalized = (stripped || raw)
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ');
+    if (!normalized || normalized === 'topico') return '';
+    return normalized;
+};
+
+const getLogDateStr = (log: { date?: string; rawDate?: string }): string => {
+    if (log.rawDate) return log.rawDate.split('T')[0];
+    if (!log.date) return '';
+    const parts = log.date.split('/');
+    if (parts.length !== 3) return '';
+    const [day, month, year] = parts;
+    return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+};
 
 interface BlockPlanningPageProps {
     plans: StudyPlan[];
@@ -110,7 +133,7 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
         setIsDetailModalOpen(true);
     };
 
-    const getDiscipline = (id: string, blockName?: string) => {
+    const getDiscipline = React.useCallback((id: string, blockName?: string) => {
         if (blockName?.startsWith('⭐ ')) {
             return {
                 id: id,
@@ -122,21 +145,24 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
             } as Discipline;
         }
         return plans.flatMap(p => p.disciplines).find(d => d.id === id);
-    };
+    }, [plans]);
 
-    const isBlockCompletedOnDate = (block: StudyBlock, date: Date) => {
-        const dateStr = date.toISOString().split('T')[0];
-        const disc = getDiscipline(block.discipline_id, block.name);
-        if (!disc || !disc.historyLogs) return false;
-        
-        return disc.historyLogs.some(log => {
-            const [day, month, year] = log.date.split('/');
-            const logDateStr = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-            return logDateStr === dateStr;
-        });
-    };
+    const getBlockTopicInfo = React.useCallback((block: StudyBlock, disc?: Discipline) => {
+        let resolvedName = block.topic_name?.trim() || '';
+        if (block.topic_id && disc?.topicsList) {
+            const matchedTopic = disc.topicsList.find(t => t.id === block.topic_id);
+            if (matchedTopic?.name) {
+                resolvedName = matchedTopic.name;
+            }
+        }
+        const normalizedName = normalizeTopicForMatch(resolvedName);
+        return {
+            hasTopic: Boolean(block.topic_id || normalizedName),
+            normalizedName,
+        };
+    }, []);
 
-    const days = [
+    const days = React.useMemo(() => [
         { id: 1, name: 'Segunda' },
         { id: 2, name: 'Terça' },
         { id: 3, name: 'Quarta' },
@@ -144,13 +170,144 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
         { id: 5, name: 'Sexta' },
         { id: 6, name: 'Sábado' },
         { id: 0, name: 'Domingo' },
-    ];
+    ], []);
+
+    const filteredBlocks = React.useMemo(() => {
+        if (selectedFilterPlanIds.includes('all')) return blocks;
+        return blocks.filter(b => {
+            if (b.plan_id && selectedFilterPlanIds.includes(b.plan_id)) return true;
+            // Fallback: find the discipline's plan_id
+            const disc = getDiscipline(b.discipline_id, b.name);
+            if (disc) {
+                const plan = plans.find(p => p.disciplines.some(d => d.id === disc.id));
+                if (plan && selectedFilterPlanIds.includes(plan.id)) return true;
+            }
+            return false;
+        });
+    }, [blocks, selectedFilterPlanIds, plans, getDiscipline]);
+
+    const dayBlocksByDate = React.useMemo(() => {
+        const byDate: Record<string, StudyBlock[]> = {};
+        days.forEach((day, index) => {
+            const dateForDay = weekDays[index];
+            const dateStr = dateForDay.toISOString().split('T')[0];
+
+            byDate[dateStr] = filteredBlocks
+                .filter(b => {
+                    if (b.day_of_week !== day.id) return false;
+                    if (b.specific_date) {
+                        return b.specific_date === dateStr;
+                    }
+                    if (b.created_at) {
+                        const createdAtDate = new Date(b.created_at);
+                        createdAtDate.setHours(0, 0, 0, 0);
+                        const currentDayDate = new Date(dateForDay);
+                        currentDayDate.setHours(0, 0, 0, 0);
+                        return currentDayDate >= createdAtDate;
+                    }
+                    return true;
+                })
+                .sort((a, b) => (a.start_time || '99:99').localeCompare(b.start_time || '99:99'));
+        });
+        return byDate;
+    }, [filteredBlocks, days, weekDays]);
+
+    const completedBlockIdsByDate = React.useMemo(() => {
+        const result: Record<string, Set<string>> = {};
+
+        Object.entries(dayBlocksByDate).forEach(([dateStr, dayBlocks]) => {
+            const completedIds = new Set<string>();
+            const blocksByDiscipline = new Map<string, StudyBlock[]>();
+
+            dayBlocks.forEach(block => {
+                const group = blocksByDiscipline.get(block.discipline_id) || [];
+                group.push(block);
+                blocksByDiscipline.set(block.discipline_id, group);
+            });
+
+            blocksByDiscipline.forEach((discBlocks, disciplineId) => {
+                const disc = getDiscipline(disciplineId, discBlocks[0]?.name);
+                const dayLogs = (disc?.historyLogs || []).filter(log => getLogDateStr(log) === dateStr);
+                const usedLogIndices = new Set<number>();
+
+                const isLogMatchingTopic = (logIndex: number, block: StudyBlock, normalizedBlockTopic: string) => {
+                    const log = dayLogs[logIndex];
+                    if (!log) return false;
+                    const logTopicId = (log as { topic_id?: string }).topic_id;
+                    if (block.topic_id && logTopicId && logTopicId === block.topic_id) {
+                        return true;
+                    }
+                    if (!normalizedBlockTopic) return false;
+                    return normalizeTopicForMatch(log.topic) === normalizedBlockTopic;
+                };
+
+                // Passo 1: conclusão manual vinculada diretamente ao block.id nesta data
+                discBlocks.forEach(block => {
+                    if (block.last_completed_date !== dateStr) return;
+                    completedIds.add(block.id);
+
+                    // Consome 1 registro correspondente para não marcar indevidamente outro bloco da mesma disciplina
+                    const topicInfo = getBlockTopicInfo(block, disc);
+                    let matchIdx = -1;
+                    if (topicInfo.hasTopic) {
+                        matchIdx = dayLogs.findIndex(
+                            (_, idx) => !usedLogIndices.has(idx) && isLogMatchingTopic(idx, block, topicInfo.normalizedName)
+                        );
+                    } else {
+                        matchIdx = dayLogs.findIndex((_, idx) => !usedLogIndices.has(idx));
+                    }
+                    if (matchIdx !== -1) {
+                        usedLogIndices.add(matchIdx);
+                    }
+                });
+
+                // Passo 2 (Prioridade 1): blocos com tópico específico exigem mesma disciplina E mesmo tópico (1-para-1)
+                discBlocks.forEach(block => {
+                    if (completedIds.has(block.id)) return;
+                    const topicInfo = getBlockTopicInfo(block, disc);
+                    if (!topicInfo.hasTopic) return;
+
+                    const matchIdx = dayLogs.findIndex(
+                        (_, idx) => !usedLogIndices.has(idx) && isLogMatchingTopic(idx, block, topicInfo.normalizedName)
+                    );
+                    if (matchIdx !== -1) {
+                        completedIds.add(block.id);
+                        usedLogIndices.add(matchIdx);
+                    }
+                });
+
+                // Passo 3 (Prioridade 2): blocos sem tópico específico (geral) fazem pareamento 1-para-1 com estudos restantes
+                discBlocks.forEach(block => {
+                    if (completedIds.has(block.id)) return;
+                    const topicInfo = getBlockTopicInfo(block, disc);
+                    if (topicInfo.hasTopic) return;
+
+                    const matchIdx = dayLogs.findIndex((_, idx) => !usedLogIndices.has(idx));
+                    if (matchIdx !== -1) {
+                        completedIds.add(block.id);
+                        usedLogIndices.add(matchIdx);
+                    }
+                });
+            });
+
+            result[dateStr] = completedIds;
+        });
+
+        return result;
+    }, [dayBlocksByDate, getDiscipline, getBlockTopicInfo]);
+
+    const activeBlockDateStr = React.useMemo(() => {
+        if (!activeBlock) return '';
+        if (activeBlock.specific_date) return activeBlock.specific_date;
+        if (selectedDateStr) return selectedDateStr;
+        const dateForActiveDay = weekDays.find(d => d.getDay() === activeBlock.day_of_week);
+        return dateForActiveDay ? dateForActiveDay.toISOString().split('T')[0] : '';
+    }, [activeBlock, selectedDateStr, weekDays]);
 
     const isActiveBlockCompleted = React.useMemo(() => {
-        if (!activeBlock) return false;
-        const dateForActiveDay = weekDays.find(d => d.getDay() === activeBlock.day_of_week);
-        return dateForActiveDay ? isBlockCompletedOnDate(activeBlock, dateForActiveDay) : false;
-    }, [activeBlock, weekDays, blocks, plans]);
+        if (!activeBlock || !activeBlockDateStr) return false;
+        return Boolean(completedBlockIdsByDate[activeBlockDateStr]?.has(activeBlock.id));
+    }, [activeBlock, activeBlockDateStr, completedBlockIdsByDate]);
 
     const isActiveBlockMissed = React.useMemo(() => {
         if (!activeBlock || isActiveBlockCompleted) return false;
@@ -165,44 +322,13 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
         return blockDate < today;
     }, [activeBlock, weekDays, isActiveBlockCompleted]);
 
-    const filteredBlocks = React.useMemo(() => {
-        if (selectedFilterPlanIds.includes('all')) return blocks;
-        return blocks.filter(b => {
-            if (b.plan_id && selectedFilterPlanIds.includes(b.plan_id)) return true;
-            // Fallback: find the discipline's plan_id
-            const disc = getDiscipline(b.discipline_id, b.name);
-            if (disc) {
-                const plan = plans.find(p => p.disciplines.some(d => d.id === disc.id));
-                if (plan && selectedFilterPlanIds.includes(plan.id)) return true;
-            }
-            return false;
-        });
-    }, [blocks, selectedFilterPlanIds, plans]);
-
     const currentWeekBlockIds = React.useMemo(() => {
         const ids: string[] = [];
-        days.forEach((day, index) => {
-            const dateForDay = weekDays[index];
-            const dateStr = dateForDay.toISOString().split('T')[0];
-            
-            const dayBlocks = filteredBlocks.filter(b => {
-                if (b.day_of_week !== day.id) return false;
-                if (b.specific_date) {
-                    return b.specific_date === dateStr;
-                }
-                if (b.created_at) {
-                    const createdAtDate = new Date(b.created_at);
-                    createdAtDate.setHours(0, 0, 0, 0);
-                    const currentDayDate = new Date(dateForDay);
-                    currentDayDate.setHours(0, 0, 0, 0);
-                    return currentDayDate >= createdAtDate;
-                }
-                return true;
-            });
+        Object.values(dayBlocksByDate).forEach(dayBlocks => {
             dayBlocks.forEach(b => ids.push(b.id));
         });
         return ids;
-    }, [filteredBlocks, days, weekDays]);
+    }, [dayBlocksByDate]);
 
     const handleClearWeekRequest = () => {
         const blockIdsToClear = [...currentWeekBlockIds];
@@ -458,22 +584,8 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
                     const todayBrasiliaStr = `${todayY}-${todayM.padStart(2, '0')}-${todayD.padStart(2, '0')}`;
                     const isToday = todayBrasiliaStr === dateStr;
 
-                    const dayBlocks = filteredBlocks
-                        .filter(b => {
-                            if (b.day_of_week !== day.id) return false;
-                            if (b.specific_date) {
-                                return b.specific_date === dateStr;
-                            }
-                            if (b.created_at) {
-                                const createdAtDate = new Date(b.created_at);
-                                createdAtDate.setHours(0, 0, 0, 0);
-                                const currentDayDate = new Date(dateForDay);
-                                currentDayDate.setHours(0, 0, 0, 0);
-                                return currentDayDate >= createdAtDate;
-                            }
-                            return true;
-                        })
-                        .sort((a, b) => (a.start_time || '99:99').localeCompare(b.start_time || '99:99'));
+                    const dayBlocks = dayBlocksByDate[dateStr] || [];
+                    const dayCompletedIds = completedBlockIdsByDate[dateStr];
 
                     const isDropTarget = Boolean(
                         draggedBlock && dragOverDate === dateStr && draggedBlock.sourceDate !== dateStr
@@ -518,7 +630,7 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
                                     const disc = getDiscipline(block.discipline_id, block.name);
                                     if (!disc) return null;
                                     
-                                    const isCompleted = isBlockCompletedOnDate(block, dateForDay);
+                                    const isCompleted = Boolean(dayCompletedIds?.has(block.id));
                                     const today = new Date();
                                     today.setHours(0, 0, 0, 0);
                                     const blockDate = new Date(dateForDay);
@@ -589,8 +701,8 @@ const BlockPlanningPage: React.FC<BlockPlanningPageProps> = ({
                 }}
                 onComplete={() => {
                     if (activeBlock) {
-                        const dateForActiveDay = weekDays.find(d => d.getDay() === activeBlock.day_of_week) || new Date();
-                        onCompleteBlock(activeBlock, dateForActiveDay.toISOString().split('T')[0]);
+                        const dateStr = activeBlockDateStr || new Date().toISOString().split('T')[0];
+                        onCompleteBlock(activeBlock, dateStr);
                         setIsDetailModalOpen(false);
                     }
                 }}
