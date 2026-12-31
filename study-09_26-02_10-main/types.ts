@@ -94,6 +94,8 @@ export interface Revision {
         time: string;
         correct: number;
         incorrect: number;
+        block_id?: string;
+        [key: string]: any;
     };
 }
 

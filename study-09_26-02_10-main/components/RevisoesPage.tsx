@@ -1,11 +1,14 @@
 import * as React from 'react';
 import { StudyPlan, Revision } from '../types';
+import { CalendarClock } from 'lucide-react';
 import { PlayIcon, XIcon as CloseIcon, ClockIcon, CheckIcon, XMarkIcon as PerformanceXIcon, PlusCircleIcon, PlusIcon, CalendarIcon, TrashIcon, LinkIcon } from '../constants';
 import PlanFilter from './PlanFilter';
+import { calculateDiffDaysFromStudyDate, formatReviewScheduleText } from '../src/utils/revisionBlockSync';
 
 interface RevisoesPageProps {
     plans: StudyPlan[];
     onUpdateRevisionStatus: (planId: string, disciplineId: string, revisionId: string, status: Revision['status']) => void;
+    onRescheduleRevision: (revision: Revision, newDueDate: string) => Promise<void> | void;
     onAddLogRequest: () => void;
     onStartStudyForRevision: (revision: Revision) => void;
     onAddLogForRevisionRequest: (revision: Revision) => void;
@@ -72,10 +75,25 @@ const getTodayYYYYMMDD = () => {
     return `${year}-${month}-${day}`;
 };
 
-const RevisoesPage: React.FC<RevisoesPageProps> = ({ plans, onUpdateRevisionStatus, onAddLogRequest, onStartStudyForRevision, onAddLogForRevisionRequest, onDeleteRevision, onClearCompletedRevisions, onClearIgnoredRevisions, selectedFilterPlanIds, onSelectPlans }) => {
+const RevisoesPage: React.FC<RevisoesPageProps> = ({ plans, onUpdateRevisionStatus, onRescheduleRevision, onAddLogRequest, onStartStudyForRevision, onAddLogForRevisionRequest, onDeleteRevision, onClearCompletedRevisions, onClearIgnoredRevisions, selectedFilterPlanIds, onSelectPlans }) => {
     const [activeTab, setActiveTab] = React.useState<'PROGRAMADAS' | 'ATRASADAS' | 'IGNORADAS' | 'CONCLUÍDAS'>('PROGRAMADAS');
     const [selectedDisciplineId, setSelectedDisciplineId] = React.useState<string>('all');
     const [selectedDate, setSelectedDate] = React.useState<string>('');
+    const [reschedulingRevision, setReschedulingRevision] = React.useState<Revision | null>(null);
+    const [newDueDateInput, setNewDueDateInput] = React.useState<string>('');
+
+    const handleOpenReschedule = (revision: Revision) => {
+        setReschedulingRevision(revision);
+        setNewDueDateInput(revision.dueDate || getTodayYYYYMMDD());
+    };
+
+    const handleConfirmReschedule = async () => {
+        if (!reschedulingRevision || !newDueDateInput) return;
+        const target = reschedulingRevision;
+        const dateValue = newDueDateInput;
+        setReschedulingRevision(null);
+        await onRescheduleRevision(target, dateValue);
+    };
 
     const plansToUse = React.useMemo(() => {
         return selectedFilterPlanIds.includes('all')
@@ -310,7 +328,7 @@ const RevisoesPage: React.FC<RevisoesPageProps> = ({ plans, onUpdateRevisionStat
                             </div>
                             <div className="space-y-3">
                                 {revisions.map(rev => {
-                                    const originalInterval = getOriginalReviewIntervalDays(rev.dueDate, rev.originalLogInfo.date);
+                                    const originalInterval = calculateDiffDaysFromStudyDate(rev.dueDate, rev.originalLogInfo.date);
                                     const completionDate = rev.updatedAt ? new Date(rev.updatedAt).toLocaleDateString('pt-BR') : null;
 
                                     return (
@@ -330,11 +348,14 @@ const RevisoesPage: React.FC<RevisoesPageProps> = ({ plans, onUpdateRevisionStat
                                                 
                                                 {activeTab !== 'CONCLUÍDAS' && (
                                                     <>
-                                                        <button onClick={() => onStartStudyForRevision(rev)} title="Iniciar" className="w-8 h-8 flex items-center justify-center bg-green-500 rounded-full hover:bg-green-600 transition-colors" aria-label="Iniciar cronômetro para revisão">
+                                                        <button onClick={() => onStartStudyForRevision(rev)} title="Iniciar" className="w-8 h-8 flex items-center justify-center bg-green-500 rounded-full hover:bg-green-600 transition-colors cursor-pointer" aria-label="Iniciar cronômetro para revisão">
                                                             <PlayIcon className="w-5 h-5 text-white" />
                                                         </button>
-                                                        <button onClick={() => onAddLogForRevisionRequest(rev)} title="Concluir" className="w-8 h-8 flex items-center justify-center bg-blue-500 rounded-full hover:bg-blue-600 transition-colors" aria-label="Concluir e registrar estudo manual">
+                                                        <button onClick={() => onAddLogForRevisionRequest(rev)} title="Concluir" className="w-8 h-8 flex items-center justify-center bg-blue-500 rounded-full hover:bg-blue-600 transition-colors cursor-pointer" aria-label="Concluir e registrar estudo manual">
                                                             <PlusIcon className="w-5 h-5" />
+                                                        </button>
+                                                        <button onClick={() => handleOpenReschedule(rev)} title="Reagendar" className="w-8 h-8 flex items-center justify-center bg-gray-700 border border-gray-600 text-gray-200 rounded-full hover:bg-amber-500/20 hover:border-amber-400/50 hover:text-amber-300 transition-colors cursor-pointer" aria-label="Reagendar revisão">
+                                                            <CalendarClock className="w-4 h-4" />
                                                         </button>
                                                     </>
                                                 )}
@@ -396,7 +417,7 @@ const RevisoesPage: React.FC<RevisoesPageProps> = ({ plans, onUpdateRevisionStat
                                         {originalInterval !== null && (
                                             <div className="mt-3 text-sm text-gray-400 flex items-center gap-2">
                                                 <CalendarIcon className="w-4 h-4" />
-                                                <span>Revisão agendada para {originalInterval} dias após o estudo.</span>
+                                                <span>{formatReviewScheduleText(originalInterval)}</span>
                                             </div>
                                         )}
                                     </div>
@@ -404,6 +425,83 @@ const RevisoesPage: React.FC<RevisoesPageProps> = ({ plans, onUpdateRevisionStat
                             </div>
                         </div>
                     ))}
+                </div>
+            )}
+
+            {reschedulingRevision && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+                    onClick={() => setReschedulingRevision(null)}
+                >
+                    <div
+                        className="w-full max-w-sm rounded-2xl border border-gray-700 bg-gray-800 p-6 shadow-2xl text-white"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between mb-4">
+                            <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                                <CalendarClock className="w-5 h-5 text-emerald-400" />
+                                Reagendar Revisão
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setReschedulingRevision(null)}
+                                className="text-gray-400 hover:text-white cursor-pointer"
+                                aria-label="Fechar"
+                            >
+                                <CloseIcon className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <p className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">
+                            {reschedulingRevision.disciplineName}
+                        </p>
+                        <p className="text-sm text-gray-300 mt-1 mb-4 line-clamp-2">
+                            {reschedulingRevision.topicName}
+                        </p>
+
+                        <label htmlFor="reschedule-date-input" className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">
+                            Nova Data
+                        </label>
+                        <input
+                            id="reschedule-date-input"
+                            type="date"
+                            value={newDueDateInput}
+                            onChange={(e) => setNewDueDateInput(e.target.value)}
+                            className="w-full bg-gray-900 border border-gray-600 text-white rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+
+                        {(() => {
+                            const previewDiff = calculateDiffDaysFromStudyDate(
+                                newDueDateInput,
+                                reschedulingRevision.originalLogInfo?.date
+                            );
+                            if (previewDiff === null) return null;
+                            return (
+                                <p className="text-xs text-gray-400 mt-2.5 flex items-center gap-1.5">
+                                    <CalendarIcon className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                                    <span>{formatReviewScheduleText(previewDiff)}</span>
+                                </p>
+                            );
+                        })()}
+
+                        <div className="flex justify-end gap-2.5 mt-6">
+                            <button
+                                type="button"
+                                onClick={() => setReschedulingRevision(null)}
+                                className="px-4 py-2 rounded-lg bg-gray-700 hover:bg-gray-600 text-sm font-semibold text-gray-200 transition-colors cursor-pointer"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleConfirmReschedule}
+                                disabled={!newDueDateInput}
+                                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-sm font-bold text-white transition-colors cursor-pointer"
+                            >
+                                Salvar Data
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
         </div>

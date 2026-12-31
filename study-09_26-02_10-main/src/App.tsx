@@ -40,6 +40,14 @@ import { parseTimeToMinutes } from './utils/timeUtils';
 import { DEFAULT_STREAK, recalculateStreakFromEntries, sincronizarOfensivaUsuario as syncUserStreakFromDB, StudyLogEntry } from './utils/streakUtils';
 import { ParsedDisciplineImport } from './utils/excelPlanUtils';
 import { isCycleSessionCompleted, partitionCycleSessions } from './utils/cycleUtils';
+import {
+  calculateDiffDaysFromStudyDate,
+  findMatchingBlockForRevision,
+  findMatchingRevisionForBlock,
+  formatReviewScheduleText,
+  isRevisionBlock,
+  parseYYYYMMDD,
+} from './utils/revisionBlockSync';
 
 import EditCycleSessionsModal from '../components/EditCycleSessionsModal';
 import ViewHistoryLogModal from '../components/ViewHistoryLogModal';
@@ -928,36 +936,57 @@ const App: React.FC = () => {
       if (logData.isTheoryFinished) await handleUpdateTopic(planId, disciplineId, topicId, { status: 'Concluído' });
       
       if (logData.isReviewScheduled) {
+              const reviewDays = logData.reviewDays || 7;
               const reviewDate = new Date(logData.date);
-              reviewDate.setDate(reviewDate.getDate() + (logData.reviewDays || 7));
-              await supabase.from('revisions').insert({
-                user_id: userId, discipline_id: disciplineId, original_log_id: logId, topic_name: selectedTopic?.name || 'Tópico',
-                due_date: reviewDate.toISOString().split('T')[0], status: 'Programada', plan_id: planId,
-                discipline_name: plans.find(p => p.id === planId)?.disciplines.find(d => d.id === disciplineId)?.name || 'Disciplina',
-                discipline_color: plans.find(p => p.id === planId)?.disciplines.find(d => d.id === disciplineId)?.color || '#8884d8',
-                original_log_info: { date: logData.date.toLocaleDateString('pt-BR'), category: logData.category, time: formattedTime, correct: logData.questionsCorrect, incorrect: logData.questionsIncorrect },
-              });
+              reviewDate.setDate(reviewDate.getDate() + reviewDays);
+              const dueDateStr = formatDateToYYYYMMDD(reviewDate);
+              const dayOfWeek = reviewDate.getDay();
+              const scheduleLabel = formatReviewScheduleText(reviewDays);
+              const discForRevision = plans.find(p => p.id === planId)?.disciplines.find(d => d.id === disciplineId);
 
+              let createdBlockId: string | undefined = undefined;
               if (logData.addToBlockPlanning) {
-                const blockDate = new Date(logData.date);
-                blockDate.setDate(blockDate.getDate() + (logData.reviewDays || 7));
-                const specificDate = formatDateToYYYYMMDD(blockDate);
-                const dayOfWeek = blockDate.getDay();
-                const reviewDays = logData.reviewDays || 7;
-
-                await supabase.from('study_blocks').insert({
+                createdBlockId = crypto.randomUUID();
+                const { error: blockError } = await supabase.from('study_blocks').insert({
+                  id: createdBlockId,
                   user_id: userId,
                   plan_id: planId,
                   discipline_id: disciplineId,
-                  topic_id: topicId,
-                  topic_name: selectedTopic?.name,
-                  name: `Revisão agendada para ${reviewDays} dias após o estudo.`,
+                  topic_id: topicId || null,
+                  topic_name: selectedTopic?.name || null,
+                  name: scheduleLabel,
                   type: JSON.stringify(['Revisão']),
                   day_of_week: dayOfWeek,
                   duration_minutes: 60,
-                  specific_date: specificDate,
+                  specific_date: dueDateStr,
                 });
+                if (blockError) {
+                  createdBlockId = undefined;
+                  console.error('Erro ao criar bloco de revisão:', blockError);
+                }
               }
+
+              const originalLogInfo: Revision['originalLogInfo'] = {
+                date: logData.date.toLocaleDateString('pt-BR'),
+                category: logData.category,
+                time: formattedTime,
+                correct: logData.questionsCorrect,
+                incorrect: logData.questionsIncorrect,
+                ...(createdBlockId ? { block_id: createdBlockId } : {}),
+              };
+
+              await supabase.from('revisions').insert({
+                user_id: userId,
+                discipline_id: disciplineId,
+                original_log_id: logId,
+                topic_name: selectedTopic?.name || 'Tópico',
+                due_date: dueDateStr,
+                status: 'Programada',
+                plan_id: planId,
+                discipline_name: discForRevision?.name || 'Disciplina',
+                discipline_color: discForRevision?.color || '#8884d8',
+                original_log_info: originalLogInfo,
+              });
             }
 
       if (logModalContext?.revisionId) {
@@ -1281,12 +1310,50 @@ const App: React.FC = () => {
 
         if (block.id) {
             const { id, user_id, created_at, ...updatePayload } = serializedBlock;
+            const originalBlock = studyBlocks.find(b => b.id === block.id);
+            const nextSpecificDate = updatePayload.specific_date;
+            const matchedRevision =
+                originalBlock &&
+                isRevisionBlock({ ...originalBlock, ...serializedBlock }) &&
+                nextSpecificDate &&
+                nextSpecificDate !== originalBlock.specific_date
+                    ? findMatchingRevisionForBlock(originalBlock, plans)
+                    : null;
+
+            if (matchedRevision && nextSpecificDate) {
+                const diffDays = calculateDiffDaysFromStudyDate(
+                    nextSpecificDate,
+                    matchedRevision.originalLogInfo?.date
+                );
+                if (diffDays !== null) {
+                    updatePayload.name = formatReviewScheduleText(diffDays);
+                }
+            }
+
             const { error } = await supabase
                 .from('study_blocks')
                 .update(updatePayload)
                 .eq('id', block.id)
                 .eq('user_id', session.user.id);
             if (error) throw error;
+
+            if (matchedRevision && nextSpecificDate) {
+                const nowIso = new Date().toISOString();
+                const updatedLogInfo = {
+                    ...(matchedRevision.originalLogInfo || {}),
+                    block_id: block.id,
+                };
+                const { error: revError } = await supabase
+                    .from('revisions')
+                    .update({
+                        due_date: nextSpecificDate,
+                        original_log_info: updatedLogInfo,
+                        updated_at: nowIso,
+                    })
+                    .eq('id', matchedRevision.id)
+                    .eq('user_id', session.user.id);
+                if (revError) throw revError;
+            }
         } else {
             const blocksToInsert = (repeatDays && repeatDays.length > 0) 
                 ? repeatDays.map(day => ({ 
@@ -1338,6 +1405,20 @@ const App: React.FC = () => {
     if (!originalBlock) return;
 
     const nextSpecificDate = mode === 'series' ? null : targetDate;
+    const matchedRevision =
+        nextSpecificDate && isRevisionBlock(originalBlock)
+            ? findMatchingRevisionForBlock(originalBlock, plans)
+            : null;
+    const diffDays =
+        matchedRevision && nextSpecificDate
+            ? calculateDiffDaysFromStudyDate(nextSpecificDate, matchedRevision.originalLogInfo?.date)
+            : null;
+    const nextBlockName =
+        matchedRevision && diffDays !== null
+            ? formatReviewScheduleText(diffDays)
+            : originalBlock.name;
+    const previousPlans = plans;
+    const nowIso = new Date().toISOString();
 
     setStudyBlocks(prev =>
         prev.map(b =>
@@ -1346,25 +1427,192 @@ const App: React.FC = () => {
                     ...b,
                     day_of_week: targetDayOfWeek,
                     specific_date: nextSpecificDate === null ? undefined : nextSpecificDate,
+                    name: nextBlockName,
                 }
                 : b
         )
     );
 
+    if (matchedRevision && nextSpecificDate) {
+        setPlans(prev =>
+            prev.map(plan =>
+                plan.id !== matchedRevision.planId
+                    ? plan
+                    : {
+                        ...plan,
+                        disciplines: plan.disciplines.map(disc =>
+                            disc.id !== matchedRevision.disciplineId
+                                ? disc
+                                : {
+                                    ...disc,
+                                    revisions: (disc.revisions || []).map(rev =>
+                                        rev.id !== matchedRevision.id
+                                            ? rev
+                                            : {
+                                                ...rev,
+                                                dueDate: nextSpecificDate,
+                                                updatedAt: nowIso,
+                                                originalLogInfo: {
+                                                    ...rev.originalLogInfo,
+                                                    block_id: blockId,
+                                                },
+                                            }
+                                    ),
+                                }
+                        ),
+                    }
+            )
+        );
+    }
+
     try {
+        const blockUpdatePayload: Record<string, any> = {
+            day_of_week: targetDayOfWeek,
+            specific_date: nextSpecificDate,
+        };
+        if (matchedRevision && diffDays !== null) {
+            blockUpdatePayload.name = nextBlockName;
+        }
+
         const { error } = await supabase
             .from('study_blocks')
-            .update({
-                day_of_week: targetDayOfWeek,
-                specific_date: nextSpecificDate,
-            })
+            .update(blockUpdatePayload)
             .eq('id', blockId)
             .eq('user_id', session.user.id);
         if (error) throw error;
-        showSuccess(mode === 'series' ? "Série semanal movida!" : "Bloco movido!");
+
+        if (matchedRevision && nextSpecificDate) {
+            const { error: revError } = await supabase
+                .from('revisions')
+                .update({
+                    due_date: nextSpecificDate,
+                    original_log_info: {
+                        ...(matchedRevision.originalLogInfo || {}),
+                        block_id: blockId,
+                    },
+                    updated_at: nowIso,
+                })
+                .eq('id', matchedRevision.id)
+                .eq('user_id', session.user.id);
+            if (revError) throw revError;
+        }
+
+        showSuccess(
+            matchedRevision
+                ? "Bloco e revisão reagendados!"
+                : mode === 'series'
+                    ? "Série semanal movida!"
+                    : "Bloco movido!"
+        );
     } catch (e: any) {
         setStudyBlocks(prev => prev.map(b => (b.id === blockId ? originalBlock : b)));
+        if (matchedRevision) {
+            setPlans(previousPlans);
+        }
         showError("Erro ao mover bloco: " + (e?.message || "Tente novamente."));
+    }
+  };
+
+  const handleRescheduleRevision = async (revision: Revision, newDueDate: string) => {
+    if (!session?.user?.id || !newDueDate || newDueDate === revision.dueDate) return;
+    const parsedTarget = parseYYYYMMDD(newDueDate);
+    if (!parsedTarget) {
+      showError("Data inválida para reagendamento.");
+      return;
+    }
+
+    const userId = session.user.id;
+    const newDayOfWeek = parsedTarget.getDay();
+    const diffDays = calculateDiffDaysFromStudyDate(newDueDate, revision.originalLogInfo?.date);
+    const updatedBlockName = diffDays !== null ? formatReviewScheduleText(diffDays) : undefined;
+    const matchedBlock = findMatchingBlockForRevision(revision, studyBlocks);
+    const previousPlans = plans;
+    const previousBlocks = studyBlocks;
+    const nowIso = new Date().toISOString();
+    const updatedOriginalLogInfo: Revision['originalLogInfo'] = {
+      ...revision.originalLogInfo,
+      ...(matchedBlock ? { block_id: matchedBlock.id } : {}),
+    };
+
+    setPlans(prev =>
+      prev.map(plan =>
+        plan.id !== revision.planId
+          ? plan
+          : {
+              ...plan,
+              disciplines: plan.disciplines.map(disc =>
+                disc.id !== revision.disciplineId
+                  ? disc
+                  : {
+                      ...disc,
+                      revisions: (disc.revisions || []).map(rev =>
+                        rev.id !== revision.id
+                          ? rev
+                          : {
+                              ...rev,
+                              dueDate: newDueDate,
+                              updatedAt: nowIso,
+                              originalLogInfo: updatedOriginalLogInfo,
+                            }
+                      ),
+                    }
+              ),
+            }
+      )
+    );
+
+    if (matchedBlock) {
+      setStudyBlocks(prev =>
+        prev.map(b =>
+          b.id === matchedBlock.id
+            ? {
+                ...b,
+                specific_date: newDueDate,
+                day_of_week: newDayOfWeek,
+                ...(updatedBlockName ? { name: updatedBlockName } : {}),
+              }
+            : b
+        )
+      );
+    }
+
+    try {
+      const { error: revError } = await supabase
+        .from('revisions')
+        .update({
+          due_date: newDueDate,
+          original_log_info: updatedOriginalLogInfo,
+          updated_at: nowIso,
+        })
+        .eq('id', revision.id)
+        .eq('user_id', userId);
+      if (revError) throw revError;
+
+      if (matchedBlock) {
+        const blockPayload: Record<string, any> = {
+          specific_date: newDueDate,
+          day_of_week: newDayOfWeek,
+        };
+        if (updatedBlockName) {
+          blockPayload.name = updatedBlockName;
+        }
+        const { error: blockError } = await supabase
+          .from('study_blocks')
+          .update(blockPayload)
+          .eq('id', matchedBlock.id)
+          .eq('user_id', userId);
+        if (blockError) throw blockError;
+      }
+
+      showSuccess(
+        matchedBlock
+          ? "Revisão e bloco reagendados!"
+          : "Revisão reagendada!"
+      );
+    } catch (e: any) {
+      setPlans(previousPlans);
+      setStudyBlocks(previousBlocks);
+      showError("Erro ao reagendar revisão: " + (e?.message || "Tente novamente."));
     }
   };
 
@@ -1729,6 +1977,7 @@ const App: React.FC = () => {
       case 'revisoes': return <RevisoesPage 
         plans={plans} 
         onUpdateRevisionStatus={(pid, did, rid, s) => supabase.from('revisions').update({ status: s }).eq('id', rid).then(() => fetchPlans(session!.user.id))} 
+        onRescheduleRevision={handleRescheduleRevision}
         onAddLogRequest={() => { setLogModalContext({ plan: plans[0], discipline: null }); setLogModalOpen(true); }} 
         onStartStudyForRevision={r => { 
           const plan = plans.find(p => p.id === r.planId);
