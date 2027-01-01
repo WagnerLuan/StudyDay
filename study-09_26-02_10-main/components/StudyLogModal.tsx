@@ -2,6 +2,8 @@ import * as React from 'react';
 import { Bell } from 'lucide-react';
 import { Discipline, StudyPlan, Topic, HistoryLog, Revision, STUDY_CATEGORY_OPTIONS } from '../types';
 import { stripTopicPrefix } from '../src/utils/topicUtils';
+import { parseCleanCategories } from '../src/utils/categoryUtils';
+import { normalizeStudyTimeHHMMSS } from '../src/utils/timeUtils';
 import MultiSelectCategory from './MultiSelectCategory';
 
 export interface StudyLogFormData {
@@ -189,10 +191,11 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
                 
                 const pagesMatch = logToEdit.pages?.match(/(\d+)-(\d+)/);
 
+                const cleanEditCategories = parseCleanCategories(logToEdit.category);
                 setFormData({
                     date: logDate,
-                    category: logToEdit.category,
-                    studyTime: parseDisplayTimeToInput(logToEdit.time),
+                    category: cleanEditCategories.length > 0 ? cleanEditCategories.join(', ') : 'Teoria',
+                    studyTime: normalizeStudyTimeHHMMSS(parseDisplayTimeToInput(logToEdit.time)),
                     material: logToEdit.material || '',
                     questionsCorrect: logToEdit.correct || 0,
                     questionsIncorrect: logToEdit.incorrect || 0,
@@ -216,11 +219,12 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
                 }
                 logDate.setHours(0, 0, 0, 0);
                 
+                const cleanInitialCategories = parseCleanCategories(initialCategory);
                 setFormData({
                     ...initialFormData,
                     date: logDate,
-                    studyTime: initialStudyTime || '00:00:00',
-                    category: initialCategory || 'Teoria',
+                    studyTime: normalizeStudyTimeHHMMSS(initialStudyTime),
+                    category: cleanInitialCategories.length > 0 ? cleanInitialCategories.join(', ') : 'Teoria',
                 } as StudyLogFormData);
                 setSelectedDisciplineId(initialDiscipline?.id || (availableDisciplines.length > 0 ? availableDisciplines[0].id : null));
                 setSelectedTopicId(initialTopic?.id || initialTopic?.name || null);
@@ -423,7 +427,7 @@ const StudyLogModal: React.FC<StudyLogModalProps> = ({ isOpen, onClose, onSave, 
 
     if (!isOpen) return null;
 
-    const selectedCategories = formData.category ? formData.category.split(', ').filter(c => c !== '') : [];
+    const selectedCategories = parseCleanCategories(formData.category);
 
     const totalSessionQuestions = (Number(formData.questionsCorrect) || 0) + (Number(formData.questionsIncorrect) || 0);
     const suggestedReviewDays: number | null = totalSessionQuestions > 0

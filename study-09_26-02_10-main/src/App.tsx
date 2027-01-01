@@ -37,6 +37,7 @@ import { showSuccess, showError, showLoading, dismissToast } from './utils/toast
 import { parseTopicsText, hydrateOrderedTopics, stripTopicPrefix } from './utils/topicUtils';
 import { parseDate, getTodayAsYYYYMMDDLocal, formatDateToYYYYMMDD } from './utils/dateUtils';
 import { parseTimeToMinutes } from './utils/timeUtils';
+import { parseCleanCategories } from './utils/categoryUtils';
 import { DEFAULT_STREAK, recalculateStreakFromEntries, sincronizarOfensivaUsuario as syncUserStreakFromDB, StudyLogEntry } from './utils/streakUtils';
 import { ParsedDisciplineImport } from './utils/excelPlanUtils';
 import { isCycleSessionCompleted, partitionCycleSessions } from './utils/cycleUtils';
@@ -1642,12 +1643,14 @@ const App: React.FC = () => {
       }
     }
 
+    const cleanedCategories = parseCleanCategories(block.type);
+
     setLogModalContext({
         plan, 
         discipline: disc || null, 
         topic: topic || null, 
-        initialStudyTime: `${Math.floor(block.duration_minutes/60)}:${block.duration_minutes%60}:00`,
-        initialCategory: Array.isArray(block.type) ? block.type[0] : block.type, 
+        initialStudyTime: '00:00:00',
+        initialCategory: cleanedCategories.length > 0 ? cleanedCategories.join(', ') : 'Teoria', 
         blockId: block.id, 
         revisionId: matchingRevisionId,
         completionDate: date
@@ -2001,6 +2004,7 @@ const App: React.FC = () => {
             discipline, 
             topic: topic || (r.topicName ? { id: '', name: r.topicName, status: 'Pendente' } : null), 
             revisionId: r.id,
+            initialStudyTime: '00:00:00',
             initialCategory: 'Revisão'
           }); 
           setLogModalOpen(true); 
