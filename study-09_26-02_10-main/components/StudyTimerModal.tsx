@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowLeft, Bell, BellOff, ExternalLink, Maximize2, Minimize2, Plus, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, ChevronDown, ChevronUp, Clock, ExternalLink, Maximize2, Minimize2, Plus, Volume2, VolumeX } from 'lucide-react';
 import { StudyPlan } from '../types';
 import { TimerState } from '../src/hooks/useTimer';
 import { unlockAudioContext } from '../src/utils/alarmAudio';
@@ -80,6 +80,199 @@ const StudyDayFallbackIcon: React.FC<{ className?: string }> = ({ className = 'w
     </svg>
 );
 
+interface TimePickerPopoverProps {
+    isOpen: boolean;
+    title: string;
+    initialSeconds: number;
+    containerRef: React.RefObject<HTMLDivElement | null>;
+    onClose: () => void;
+    onApply: (totalSeconds: number) => void;
+}
+
+const pad2 = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, '0');
+
+const TimePickerPopover: React.FC<TimePickerPopoverProps> = ({
+    isOpen,
+    title,
+    initialSeconds,
+    containerRef,
+    onClose,
+    onApply,
+}) => {
+    const [hours, setHours] = React.useState(0);
+    const [minutes, setMinutes] = React.useState(0);
+    const [seconds, setSeconds] = React.useState(0);
+
+    React.useEffect(() => {
+        if (!isOpen) return;
+        const safe = Math.max(0, Math.floor(Number(initialSeconds) || 0));
+        setHours(Math.min(23, Math.floor(safe / 3600)));
+        setMinutes(Math.floor((safe % 3600) / 60));
+        setSeconds(safe % 60);
+    }, [isOpen, initialSeconds]);
+
+    React.useEffect(() => {
+        if (!isOpen) return;
+
+        const handleMouseDown = (event: MouseEvent) => {
+            if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+                onClose();
+            }
+        };
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                onClose();
+            }
+        };
+
+        document.addEventListener('mousedown', handleMouseDown);
+        document.addEventListener('keydown', handleKeyDown, true);
+        return () => {
+            document.removeEventListener('mousedown', handleMouseDown);
+            document.removeEventListener('keydown', handleKeyDown, true);
+        };
+    }, [isOpen, containerRef, onClose]);
+
+    if (!isOpen) return null;
+
+    const handleApply = () => {
+        const total = hours * 3600 + minutes * 60 + seconds;
+        onApply(total);
+        onClose();
+    };
+
+    const handleClear = () => {
+        setHours(0);
+        setMinutes(0);
+        setSeconds(0);
+    };
+
+    const handleNumberInput = (
+        rawValue: string,
+        max: number,
+        setter: React.Dispatch<React.SetStateAction<number>>
+    ) => {
+        const digits = rawValue.replace(/\D/g, '');
+        if (!digits) {
+            setter(0);
+            return;
+        }
+        const parsed = parseInt(digits, 10);
+        if (Number.isNaN(parsed)) return;
+        setter(Math.max(0, Math.min(max, parsed)));
+    };
+
+    const columns = [
+        {
+            key: 'hours',
+            label: 'Horas',
+            value: hours,
+            max: 23,
+            setter: setHours,
+            onInc: () => setHours(prev => (prev + 1) % 24),
+            onDec: () => setHours(prev => (prev + 23) % 24),
+        },
+        {
+            key: 'minutes',
+            label: 'Minutos',
+            value: minutes,
+            max: 59,
+            setter: setMinutes,
+            onInc: () => setMinutes(prev => (prev + 1) % 60),
+            onDec: () => setMinutes(prev => (prev + 59) % 60),
+        },
+        {
+            key: 'seconds',
+            label: 'Segundos',
+            value: seconds,
+            max: 59,
+            setter: setSeconds,
+            onInc: () => setSeconds(prev => (prev + 1) % 60),
+            onDec: () => setSeconds(prev => (prev + 59) % 60),
+        },
+    ];
+
+    return (
+        <div
+            role="dialog"
+            aria-label={title}
+            onClick={(e) => e.stopPropagation()}
+            className="absolute left-1/2 -translate-x-1/2 top-full mt-2 bg-[#1e293b] border border-slate-700/80 rounded-xl shadow-2xl p-4 z-50 w-[236px]"
+        >
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-center mb-3">
+                {title}
+            </p>
+
+            <div className="flex items-start justify-center gap-2">
+                {columns.map((col, idx) => (
+                    <React.Fragment key={col.key}>
+                        <div className="flex flex-col items-center gap-1">
+                            <span className="text-[10px] font-medium text-slate-400">
+                                {col.label}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={col.onInc}
+                                aria-label={`Aumentar ${col.label.toLowerCase()}`}
+                                className="w-12 h-7 flex items-center justify-center rounded-md text-slate-400 hover:text-emerald-400 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                            >
+                                <ChevronUp className="w-4 h-4" />
+                            </button>
+                            <input
+                                type="number"
+                                min={0}
+                                max={col.max}
+                                value={pad2(col.value)}
+                                aria-label={col.label}
+                                onFocus={(e) => e.target.select()}
+                                onChange={(e) => handleNumberInput(e.target.value, col.max, col.setter)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleApply();
+                                    }
+                                }}
+                                className="w-12 text-center bg-slate-900/90 border border-slate-700 rounded-lg py-1.5 text-emerald-400 font-mono font-semibold text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            />
+                            <button
+                                type="button"
+                                onClick={col.onDec}
+                                aria-label={`Diminuir ${col.label.toLowerCase()}`}
+                                className="w-12 h-7 flex items-center justify-center rounded-md text-slate-400 hover:text-emerald-400 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                            >
+                                <ChevronDown className="w-4 h-4" />
+                            </button>
+                        </div>
+                        {idx < columns.length - 1 && (
+                            <span className="mt-12 text-slate-500 font-mono font-bold text-sm select-none">:</span>
+                        )}
+                    </React.Fragment>
+                ))}
+            </div>
+
+            <div className="flex items-center justify-between mt-4 pt-3 border-t border-slate-700/70">
+                <button
+                    type="button"
+                    onClick={handleClear}
+                    className="text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors cursor-pointer px-1 py-1"
+                >
+                    Limpar
+                </button>
+                <button
+                    type="button"
+                    onClick={handleApply}
+                    className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+                >
+                    Aplicar
+                </button>
+            </div>
+        </div>
+    );
+};
+
 const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     isOpen,
     onClose,
@@ -109,6 +302,9 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
     );
     const [isExpanded, setIsExpanded] = React.useState(false);
     const [iconError, setIconError] = React.useState(false);
+    const [activePicker, setActivePicker] = React.useState<'goal' | 'timer' | null>(null);
+    const goalPickerContainerRef = React.useRef<HTMLDivElement | null>(null);
+    const timerPickerContainerRef = React.useRef<HTMLDivElement | null>(null);
     const standaloneOriginalTitleRef = React.useRef<string | null>(null);
     const enteredBrowserFullscreenRef = React.useRef(false);
     const wakeLockRef = React.useRef<WakeLockSentinel | null>(null);
@@ -130,6 +326,16 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
             setAlarmGoalInput(formatTime(timerState.stopwatchGoalSeconds));
         }
     }, [isOpen, timerState.mode, timerState.timerDuration, timerState.stopwatchGoalSeconds]);
+
+    React.useEffect(() => {
+        if (!isOpen || (timerState.mode === 'timer' && timerState.isActive)) {
+            setActivePicker(null);
+        }
+    }, [isOpen, timerState.mode, timerState.isActive]);
+
+    React.useEffect(() => {
+        setActivePicker(null);
+    }, [timerState.mode]);
 
     const exitBrowserFullscreenIfNeeded = React.useCallback(() => {
         if (typeof document !== 'undefined' && document.fullscreenElement && enteredBrowserFullscreenRef.current) {
@@ -388,6 +594,37 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         }
     };
 
+    const handleApplyGoalSeconds = (totalSeconds: number) => {
+        const safeSeconds = Math.max(0, Math.floor(totalSeconds));
+        unlockAudioContext();
+        if (timerState.mode === 'timer') {
+            if (timerState.isActive) return;
+            const formatted = formatTime(safeSeconds);
+            onSetTimerDuration(safeSeconds);
+            onReset(safeSeconds);
+            setTimerInput(formatted);
+            setAlarmGoalInput(formatted);
+        } else {
+            onSetStopwatchGoalSeconds(safeSeconds);
+            setAlarmGoalInput(formatTime(safeSeconds));
+            if (safeSeconds > 0 && !timerState.alarmEnabled) {
+                onSetAlarmEnabled(true);
+            } else if (safeSeconds === 0 && timerState.alarmEnabled) {
+                onSetAlarmEnabled(false);
+            }
+        }
+    };
+
+    const handleApplyTimerSeconds = (totalSeconds: number) => {
+        const safeSeconds = Math.max(0, Math.floor(totalSeconds));
+        unlockAudioContext();
+        const formatted = formatTime(safeSeconds);
+        setTimerInput(formatted);
+        setAlarmGoalInput(formatted);
+        onSetTimerDuration(safeSeconds);
+        onReset(safeSeconds);
+    };
+
     const handleStartClick = () => {
         unlockAudioContext();
         if (timerState.mode === 'timer') {
@@ -448,6 +685,11 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                 target.isContentEditable);
 
         if (e.key === 'Escape') {
+            if (activePicker) {
+                e.preventDefault();
+                setActivePicker(null);
+                return;
+            }
             if (isExpanded) {
                 e.preventDefault();
                 exitFocusMode();
@@ -697,21 +939,42 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                         <Bell className="w-3.5 h-3.5 text-emerald-400" />
                         <span>Meta do Alarme:</span>
                     </label>
-                    <input
-                        id="alarm-goal-input"
-                        type="text"
-                        value={alarmGoalInput}
-                        onChange={(e) => handleAlarmGoalChange(e.target.value)}
-                        onBlur={handleAlarmGoalCommit}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                                e.currentTarget.blur();
-                            }
-                        }}
-                        disabled={isTimerGoalLocked}
-                        placeholder="00:00:00"
-                        className="w-24 bg-gray-800 border border-gray-600 rounded-lg px-2 py-1 text-center text-sm font-mono text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed"
-                    />
+                    <div ref={goalPickerContainerRef} className="relative inline-flex items-center">
+                        <input
+                            id="alarm-goal-input"
+                            type="text"
+                            value={alarmGoalInput}
+                            onChange={(e) => handleAlarmGoalChange(e.target.value)}
+                            onBlur={handleAlarmGoalCommit}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                    e.currentTarget.blur();
+                                }
+                            }}
+                            disabled={isTimerGoalLocked}
+                            placeholder="00:00:00"
+                            className="w-[116px] bg-gray-800 border border-gray-600 rounded-lg pl-2.5 pr-8 py-1 text-center text-sm font-mono text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed"
+                        />
+                        <button
+                            type="button"
+                            disabled={isTimerGoalLocked}
+                            onClick={() => setActivePicker(prev => (prev === 'goal' ? null : 'goal'))}
+                            title={timerState.mode === 'timer' ? 'Definir Tempo' : 'Definir Meta'}
+                            aria-label={timerState.mode === 'timer' ? 'Abrir seletor de tempo' : 'Abrir seletor de meta'}
+                            aria-expanded={activePicker === 'goal'}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-400 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                            <Clock className="w-3.5 h-3.5" />
+                        </button>
+                        <TimePickerPopover
+                            isOpen={activePicker === 'goal'}
+                            title={timerState.mode === 'timer' ? 'Definir Tempo' : 'Definir Meta'}
+                            initialSeconds={activeGoalSeconds}
+                            containerRef={goalPickerContainerRef}
+                            onClose={() => setActivePicker(null)}
+                            onApply={handleApplyGoalSeconds}
+                        />
+                    </div>
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -762,13 +1025,33 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
         return (
             <div className="flex flex-col justify-center items-center mb-6 animate-fade-in">
                 <label className="text-xs font-bold text-emerald-400 uppercase mb-2">Definir Tempo (MM:SS ou HH:MM:SS)</label>
-                <input
-                    type="text"
-                    value={timerInput}
-                    onChange={(e) => handleTimerInputChange(e.target.value)}
-                    className="bg-gray-700 border border-gray-600 text-center text-3xl font-mono w-48 p-3 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
-                    placeholder="30:00"
-                />
+                <div ref={timerPickerContainerRef} className="relative inline-flex items-center">
+                    <input
+                        type="text"
+                        value={timerInput}
+                        onChange={(e) => handleTimerInputChange(e.target.value)}
+                        className="bg-gray-700 border border-gray-600 text-center text-3xl font-mono w-56 pl-4 pr-11 py-3 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
+                        placeholder="00:30:00"
+                    />
+                    <button
+                        type="button"
+                        onClick={() => setActivePicker(prev => (prev === 'timer' ? null : 'timer'))}
+                        title="Definir Tempo"
+                        aria-label="Abrir seletor de tempo do timer"
+                        aria-expanded={activePicker === 'timer'}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-emerald-400 transition-colors cursor-pointer"
+                    >
+                        <Clock className="w-4 h-4" />
+                    </button>
+                    <TimePickerPopover
+                        isOpen={activePicker === 'timer'}
+                        title="Definir Tempo"
+                        initialSeconds={parseDurationToSeconds(timerInput) ?? timerState.timerDuration}
+                        containerRef={timerPickerContainerRef}
+                        onClose={() => setActivePicker(null)}
+                        onApply={handleApplyTimerSeconds}
+                    />
+                </div>
             </div>
         );
     };
@@ -1021,21 +1304,42 @@ const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
                             <label htmlFor="alarm-goal-input" className="text-slate-400 font-medium">
                                 Meta:
                             </label>
-                            <input
-                                id="alarm-goal-input"
-                                type="text"
-                                value={alarmGoalInput}
-                                onChange={(e) => handleAlarmGoalChange(e.target.value)}
-                                onBlur={handleAlarmGoalCommit}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                        e.currentTarget.blur();
-                                    }
-                                }}
-                                disabled={isTimerGoalLocked}
-                                placeholder="00:00:00"
-                                className="w-[74px] bg-transparent border-b border-slate-700 focus:border-emerald-400 px-1 py-0.5 text-center text-xs font-mono text-emerald-300 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-                            />
+                            <div ref={goalPickerContainerRef} className="relative inline-flex items-center">
+                                <input
+                                    id="alarm-goal-input"
+                                    type="text"
+                                    value={alarmGoalInput}
+                                    onChange={(e) => handleAlarmGoalChange(e.target.value)}
+                                    onBlur={handleAlarmGoalCommit}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            e.currentTarget.blur();
+                                        }
+                                    }}
+                                    disabled={isTimerGoalLocked}
+                                    placeholder="00:00:00"
+                                    className="w-[96px] bg-transparent border-b border-slate-700 focus:border-emerald-400 pl-1.5 pr-6 py-0.5 text-center text-xs font-mono text-emerald-300 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+                                />
+                                <button
+                                    type="button"
+                                    disabled={isTimerGoalLocked}
+                                    onClick={() => setActivePicker(prev => (prev === 'goal' ? null : 'goal'))}
+                                    title={timerState.mode === 'timer' ? 'Definir Tempo' : 'Definir Meta'}
+                                    aria-label={timerState.mode === 'timer' ? 'Abrir seletor de tempo' : 'Abrir seletor de meta'}
+                                    aria-expanded={activePicker === 'goal'}
+                                    className="absolute right-0.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-400 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                    <Clock className="w-3.5 h-3.5" />
+                                </button>
+                                <TimePickerPopover
+                                    isOpen={activePicker === 'goal'}
+                                    title={timerState.mode === 'timer' ? 'Definir Tempo' : 'Definir Meta'}
+                                    initialSeconds={activeGoalSeconds}
+                                    containerRef={goalPickerContainerRef}
+                                    onClose={() => setActivePicker(null)}
+                                    onApply={handleApplyGoalSeconds}
+                                />
+                            </div>
                         </div>
 
                         <span className="hidden sm:inline h-3.5 w-px bg-slate-800" />
